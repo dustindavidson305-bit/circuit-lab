@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Circuit Lab</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,Roboto,sans-serif;background:#0a1628;color:#e3f2fd}
+#bar{position:fixed;top:0;left:0;right:0;z-index:20;background:#0d2138;display:flex;gap:6px;padding:8px;overflow-x:auto;align-items:center;border-bottom:2px solid #1565c0}
+#bar button,#bar select{background:#1565c0;color:#fff;border:0;border-radius:10px;padding:12px 14px;font-size:16px;font-weight:600;white-space:nowrap}
+#bar button.on{background:#2e7d32}
+#bar button:active{filter:brightness(1.3)}
+#cv{position:fixed;inset:0;top:58px;bottom:0}
+svg{width:100%;height:100%;display:block;touch-action:none}
+#drawer{position:fixed;top:58px;left:0;bottom:0;width:min(86vw,340px);background:#0d2138;z-index:30;transform:translateX(-105%);transition:transform .2s;overflow-y:auto;padding:10px;border-right:2px solid #1565c0}
+#drawer.open{transform:none}
+#drawer input{width:100%;padding:12px;font-size:17px;border-radius:10px;border:1px solid #1565c0;background:#0a1628;color:#fff;margin-bottom:8px}
+#drawer details{margin:6px 0;background:#102a47;border-radius:10px}
+#drawer summary{padding:14px;font-size:17px;font-weight:700;cursor:pointer}
+#drawer .item{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid #1b3a5c;color:#e3f2fd;padding:12px 14px;font-size:16px}
+#drawer .item:active{background:#1565c0}
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:25;background:#0d2138;border-top:2px solid #1565c0;padding:10px;display:none;max-height:46vh;overflow-y:auto}
+#panel.open{display:block}
+#panel h3{margin:2px 0 8px;font-size:18px}
+#panel .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#panel button{background:#1565c0;color:#fff;border:0;border-radius:10px;padding:12px 14px;font-size:16px;font-weight:600}
+#panel button.danger{background:#b71c1c}
+#panel input{padding:12px;font-size:17px;border-radius:10px;border:1px solid #1565c0;background:#0a1628;color:#fff;width:150px}
+.tip{background:#102a47;border-left:5px solid #ffb300;border-radius:8px;padding:10px 12px;margin:8px 0;font-size:16px;line-height:1.4}
+.tip.bad{border-color:#e53935}.tip.good{border-color:#43a047}
+#hint{position:fixed;left:8px;bottom:8px;z-index:15;background:rgba(13,33,56,.9);padding:8px 12px;border-radius:10px;font-size:14px;max-width:78vw}
+text{user-select:none;pointer-events:none}
+.pin{cursor:pointer}
+</style></head><body>
+<div id="bar">
+<button id="bParts">➕ Parts</button>
+<button id="bSim">▶ Test</button>
+<button id="bView">View: Schematic</button>
+<button id="bTips">💡 Tips</button>
+<button id="bEx">Examples</button>
+<button id="bSave">Save</button>
+<button id="bLoad">Load</button>
+<select id="wireColor" title="Wire colour">
+<option value="#e53935">Red wire</option><option value="#212121">Black wire</option>
+<option value="#fdd835">Yellow wire</option><option value="#43a047">Green wire</option>
+<option value="#1e88e5">Blue wire</option><option value="#fb8c00">Orange wire</option>
+<option value="#ffffff">White wire</option></select>
+<button id="bZoomOut">－</button><button id="bZoomIn">＋</button>
+<button id="bScope">📈 Scope</button><button id="bNet">SPICE</button><button id="bClear">Clear</button>
+</div>
+<div id="drawer"><input id="search" placeholder="Search parts… (e.g. 555, LED, 10k)"><div id="cats"></div>
+<p style="font-size:14px;opacity:.8">Tap a part to drop it on the board. Drag parts to move. Tap a pin, then tap another pin to wire them. Drag empty space to pan, pinch to zoom.</p></div>
+<div id="cv"><svg id="svg"><defs>
+<pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+<path d="M20 0H0V20" fill="none" stroke="#14365c" stroke-width="1"/></pattern>
+</defs><g id="world"><rect id="bg" x="-4000" y="-4000" width="8000" height="8000" fill="url(#grid)"/>
+<g id="wires"></g><g id="parts"></g><g id="pins"></g></g></svg></div>
+<div id="hint">Tap ➕ Parts to add components. Tap a pin, then another pin, to connect a wire.</div>
+<div id="panel"></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const svg=$("svg"),world=$("world"),gW=$("wires"),gP=$("parts"),gPin=$("pins");
+let view={x:60,y:60,k:1},mode="schematic",simOn=false,simRes=null;
+let parts=[],wires=[],nextId=1,sel=null,wireFrom=null;
+let SIM_DT=0,capState={},indState={};
+/* ---------- catalog ---------- */
+const E12=[1,1.2,1.5,1.8,2.2,2.7,3.3,3.9,4.7,5.6,6.8,8.2];
+function fmtR(v){if(v>=1e6)return(v/1e6)+"MΩ";if(v>=1e3)return(v/1e3)+"kΩ";return v+"Ω"}
+function fmtC(v){if(v>=1e-3)return(v*1e3)+"mF";if(v>=1e-6)return Math.round(v*1e6*100)/100+"µF";if(v>=1e-9)return Math.round(v*1e9)+"nF";return Math.round(v*1e12)+"pF"}
+function fmtL(v){if(v>=1)return v+"H";if(v>=1e-3)return(v*1e3)+"mH";return Math.round(v*1e6)+"µH"}
+const CAT=[];
+function cat(name,items){CAT.push({name,items})}
+let res=[];for(let d=0;d<7;d++)for(const e of E12){const v=e*Math.pow(10,d);if(v<=1e7)res.push({label:"Resistor "+fmtR(v),type:"resistor",value:v})}
+res.push({label:"Resistor 0Ω (jumper)",type:"resistor",value:0.01});
+cat("Resistors",res);
+cat("Potentiometers / variable",[100,500,1000,5000,10000,50000,100000,500000,1000000].map(v=>({label:"Potentiometer "+fmtR(v),type:"pot",value:v}))
+ .concat([1000,10000,100000].map(v=>({label:"Trimmer pot "+fmtR(v),type:"pot",value:v}))));
+let caps=[];[10,22,47,100,220,470].forEach(p=>caps.push({label:"Ceramic cap "+p+"pF",type:"cap",value:p*1e-12}));
+[1,2.2,4.7,10,22,47,100,220,470].forEach(n=>caps.push({label:"Ceramic cap "+n+"nF",type:"cap",value:n*1e-9}));
+[0.1,0.22,0.47,1,2.2,4.7,10].forEach(u=>caps.push({label:"Film cap "+u+"µF",type:"cap",value:u*1e-6}));
+[1,2.2,4.7,10,22,47,100,220,470,1000,2200,4700].forEach(u=>caps.push({label:"Electrolytic cap "+u+"µF",type:"ecap",value:u*1e-6}));
+cat("Capacitors",caps);
+let inds=[];[1,2.2,4.7,10,22,47,100,220,470].forEach(u=>inds.push({label:"Inductor "+u+"µH",type:"inductor",value:u*1e-6}));
+[1,2.2,4.7,10,22,47,100].forEach(m=>inds.push({label:"Inductor "+m+"mH",type:"inductor",value:m*1e-3}));
+inds.push({label:"Inductor 1H",type:"inductor",value:1},{label:"Ferrite bead",type:"inductor",value:10e-6});
+cat("Inductors & coils",inds);
+cat("Diodes",["1N4001","1N4004","1N4007","1N5408","1N5817 Schottky","1N5819 Schottky","BAT85 Schottky","1N4148 signal","1N914 signal","UF4007 fast","BYV27","FR107"].map(n=>({label:"Diode "+n,type:n.includes("Schottky")?"schottky":"diode",value:n.includes("Schottky")?0.3:0.7}))
+ .concat([3.3,3.9,4.7,5.1,5.6,6.2,6.8,7.5,9.1,12,15].map(v=>({label:"Zener diode "+v+"V",type:"zener",value:v}))));
+let leds=[];[["Red",2.0,"#e53935"],["Green",2.2,"#43a047"],["Yellow",2.1,"#fdd835"],["Orange",2.0,"#fb8c00"],["Blue",3.2,"#1e88e5"],["White",3.2,"#ffffff"],["UV purple",3.4,"#8e24aa"],["Infrared",1.2,"#6d4c41"]].forEach(c=>{
+ leds.push({label:"LED "+c[0]+" 5mm",type:"led",value:c[1],color:c[2]});
+ leds.push({label:"LED "+c[0]+" 3mm",type:"led",value:c[1],color:c[2]});
+ leds.push({label:"LED "+c[0]+" high-bright",type:"led",value:c[1],color:c[2]});});
+cat("LEDs",leds);
+cat("Transistors (BJT)",["2N2222 NPN","2N3904 NPN","BC547 NPN","BC337 NPN","S8050 NPN","TIP120 NPN Darlington","TIP31 NPN power","BD139 NPN","2N3906 PNP","BC557 PNP","BC327 PNP","S8550 PNP","TIP127 PNP Darlington","TIP32 PNP power","BD140 PNP","2N4401 NPN","2N4403 PNP","PN2222 NPN","MPS2222 NPN","C1815 NPN","A1015 PNP","D882 NPN","B772 PNP","MJE3055 NPN power"].map(n=>({label:"Transistor "+n,type:"transistor",sub:n.includes("PNP")?"pnp":"npn",value:100})));
+cat("MOSFETs",["IRF540N N-ch","IRFZ44N N-ch","IRF9540 P-ch","IRF4905 P-ch","2N7000 N-ch","BS170 N-ch","IRLZ44N N-ch logic","AO3400 N-ch SMD","AO3401 P-ch SMD","IRF3205 N-ch","IRF640 N-ch","IRF740 N-ch","IRF840 N-ch","FQP30N06 N-ch","IRF520 N-ch","IRF9530 P-ch","IRF9Z34 P-ch","SI2302 N-ch SMD","IRLML2502 N-ch","FDN337N N-ch"].map(n=>({label:"MOSFET "+n,type:"mosfet",sub:n.includes("P-ch")?"p":"n",value:2.5})));
+cat("ICs — timers, op-amps, regulators",[
+ {label:"IC NE555 timer",type:"ic555",value:5},{label:"IC LM555 timer",type:"ic555",value:5},
+ {label:"IC LM358 op-amp",type:"opamp",value:5},{label:"IC UA741 op-amp",type:"opamp",value:12},
+ {label:"IC TL072 op-amp",type:"opamp",value:12},{label:"IC LM386 audio amp",type:"ic",sub:"LM386",value:9},
+ {label:"IC LM317 adjustable regulator",type:"regulator",value:5},
+ {label:"IC 7805 regulator 5V",type:"regulator",value:5},{label:"IC 7809 regulator 9V",type:"regulator",value:9},
+ {label:"IC 7812 regulator 12V",type:"regulator",value:12},{label:"IC 7815 regulator 15V",type:"regulator",value:15},
+ {label:"IC 7905 regulator -5V",type:"regulator",value:-5},{label:"IC 7912 regulator -12V",type:"regulator",value:-12},
+ {label:"IC AMS1117 regulator 3.3V",type:"regulator",value:3.3},{label:"IC LM2596 buck module",type:"regulator",value:5},
+ {label:"IC ULN2003 driver",type:"ic",sub:"ULN2003",value:12},{label:"IC L293D motor driver",type:"ic",sub:"L293D",value:9},
+ {label:"IC CD4017 decade counter",type:"ic",sub:"CD4017",value:5},{label:"IC CD4060 counter",type:"ic",sub:"CD4060",value:5},
+ {label:"IC MAX7219 LED driver",type:"ic",sub:"MAX7219",value:5},{label:"IC PCF8574 I/O expander",type:"ic",sub:"PCF8574",value:5},
+ {label:"IC DS3231 RTC module",type:"ic",sub:"DS3231",value:5},{label:"IC MPU6050 gyro module",type:"ic",sub:"MPU6050",value:3.3}]);
+cat("ICs — logic gates (74HC / CD40)",[["74HC00 NAND","nand"],["74HC02 NOR","nor"],["74HC04 NOT","not"],["74HC08 AND","and"],["74HC32 OR","or"],["74HC86 XOR","xor"],["74HC74 flip-flop","ic"],["74HC595 shift register","ic"],["74HC165 shift register","ic"],["74HC138 decoder","ic"],["74HC139 decoder","ic"],["74HC151 multiplexer","ic"],["74HC153 multiplexer","ic"],["74HC157 multiplexer","ic"],["74HC161 counter","ic"],["74HC193 counter","ic"],["74HC245 bus buffer","ic"],["74HC393 counter","ic"],["74HC4066 switch","ic"],["CD4001 NOR","nor"],["CD4011 NAND","nand"],["CD4069 NOT","not"],["CD4071 OR","or"],["CD4081 AND","and"],["CD4030 XOR","xor"]].map(g=>({label:"IC "+g[0],type:g[1]==="ic"?"ic":"logic",sub:g[1]==="ic"?g[0].split(" ")[0]:g[1],value:5})));
+cat("Microcontrollers & modules",[
+ {label:"Arduino Uno",type:"mcu",sub:"Uno",value:5},{label:"Arduino Nano",type:"mcu",sub:"Nano",value:5},
+ {label:"Arduino Mega",type:"mcu",sub:"Mega",value:5},{label:"ATmega328P chip",type:"mcu",sub:"ATmega328",value:5},
+ {label:"ATtiny85 chip",type:"mcu",sub:"ATtiny85",value:5},{label:"ESP32 dev board",type:"mcu",sub:"ESP32",value:3.3},
+ {label:"ESP8266 NodeMCU",type:"mcu",sub:"ESP8266",value:3.3},{label:"Raspberry Pi Pico",type:"mcu",sub:"Pico",value:3.3},
+ {label:"STM32 Blue Pill",type:"mcu",sub:"STM32",value:3.3},{label:"PIC16F877A chip",type:"mcu",sub:"PIC16F877",value:5}]);
+cat("Thermistors & sensors",[100,500,1000,2000,5000,10000,20000,50000,100000].map(v=>({label:"Thermistor NTC "+fmtR(v),type:"thermistor",sub:"ntc",value:v}))
+ .concat([100,1000,10000].map(v=>({label:"Thermistor PTC "+fmtR(v),type:"thermistor",sub:"ptc",value:v})))
+ .concat([{label:"LDR light sensor",type:"ldr",value:5000},{label:"Photodiode",type:"diode",value:0.5},
+ {label:"Phototransistor",type:"transistor",sub:"npn",value:100},{label:"DS18B20 temp sensor",type:"ic",sub:"DS18B20",value:5},
+ {label:"DHT11 humidity sensor",type:"ic",sub:"DHT11",value:5},{label:"HC-SR04 ultrasonic",type:"ic",sub:"HC-SR04",value:5},
+ {label:"PIR motion sensor",type:"ic",sub:"PIR",value:5},{label:"Hall sensor A3144",type:"ic",sub:"A3144",value:5},
+ {label:"IR receiver TSOP",type:"ic",sub:"TSOP",value:5},{label:"Microphone module",type:"ic",sub:"MIC",value:5}]));
+cat("Transformers",[
+ {label:"Transformer 230V→12V step-down",type:"transformer",value:12/230},
+ {label:"Transformer 230V→6V step-down",type:"transformer",value:6/230},
+ {label:"Transformer 230V→24V step-down",type:"transformer",value:24/230},
+ {label:"Transformer 120V→12V step-down",type:"transformer",value:12/120},
+ {label:"Transformer 230V→12-0-12 centre-tap",type:"transformer",sub:"ct",value:12/230},
+ {label:"Transformer 230V→9-0-9 centre-tap",type:"transformer",sub:"ct",value:9/230},
+ {label:"Transformer 12V→230V step-up",type:"transformer",value:230/12},
+ {label:"Transformer isolation 1:1",type:"transformer",value:1},
+ {label:"Transformer audio 8Ω",type:"transformer",value:0.5},
+ {label:"Transformer ferrite SMPS",type:"transformer",value:0.1},
+ {label:"Transformer current sense",type:"transformer",value:0.01},
+ {label:"Transformer pulse",type:"transformer",value:1}]);
+cat("Power — batteries & supplies",[1.5,3,3.7,4.5,5,6,7.4,9,12,18,24].map(v=>({label:"Battery "+v+"V",type:"battery",value:v}))
+ .concat([3.3,5,9,12,15,24].map(v=>({label:"DC power supply "+v+"V",type:"battery",value:v})))
+ .concat([{label:"AC source 12V",type:"acsource",value:12},{label:"AC source 230V mains",type:"acsource",value:230},
+ {label:"Function generator",type:"funcgen",value:5},{label:"USB power 5V",type:"battery",value:5},
+ {label:"Solar panel 6V",type:"battery",value:6},{label:"Coin cell CR2032 3V",type:"battery",value:3}]));
+cat("Switches, relays & buttons",[
+ {label:"Switch SPST on/off",type:"switch",value:1},{label:"Switch SPDT changeover",type:"spdt",value:1},
+ {label:"Pushbutton (momentary)",type:"pushbutton",value:1},{label:"Pushbutton latching",type:"switch",value:1},
+ {label:"Toggle switch",type:"switch",value:1},{label:"Slide switch",type:"switch",value:1},
+ {label:"Relay 5V",type:"relay",value:5},{label:"Relay 12V",type:"relay",value:12},
+ {label:"Relay 24V",type:"relay",value:24},{label:"Reed switch",type:"switch",value:1},
+ {label:"Tilt switch",type:"switch",value:1},{label:"Limit switch",type:"spdt",value:1},
+ {label:"Rotary switch",type:"spdt",value:1},{label:"DIP switch",type:"switch",value:1}]);
+cat("Motors, buzzers, lamps & loads",[
+ {label:"DC motor small",type:"motor",value:20},{label:"DC motor 12V",type:"motor",value:10},
+ {label:"Stepper motor",type:"motor",value:30},{label:"Servo motor",type:"ic",sub:"SERVO",value:5},
+ {label:"Buzzer active 5V",type:"buzzer",value:100},{label:"Buzzer passive",type:"buzzer",value:50},
+ {label:"Speaker 8Ω",type:"buzzer",value:8},{label:"Lamp bulb 6V",type:"lamp",value:30},
+ {label:"Lamp bulb 12V",type:"lamp",value:50},{label:"Neon lamp",type:"lamp",value:100000},
+ {label:"Heating element",type:"lamp",value:50},{label:"Solenoid",type:"motor",value:15},
+ {label:"Seven-seg display",type:"sevenseg",value:2},{label:"LCD 16x2 display",type:"ic",sub:"LCD16x2",value:5},
+ {label:"OLED display module",type:"ic",sub:"OLED",value:3.3}]);
+cat("Fuses, crystals & misc",[0.1,0.5,1,2,3,5,10].map(v=>({label:"Fuse "+v+"A",type:"fuse",value:v}))
+ .concat([{label:"Crystal 16MHz",type:"crystal",value:16},{label:"Crystal 8MHz",type:"crystal",value:8},
+ {label:"Crystal 32.768kHz",type:"crystal",value:0.032},{label:"Ceramic resonator",type:"crystal",value:10},
+ {label:"Ground (GND)",type:"ground",value:0},{label:"Power rail +5V",type:"rail",value:5},
+ {label:"Power rail +3.3V",type:"rail",value:3.3},{label:"Power rail +12V",type:"rail",value:12},
+ {label:"Breadboard power rail",type:"rail",value:5},{label:"Terminal block",type:"terminal",value:0},
+ {label:"Test point / probe",type:"terminal",value:0},{label:"Antenna",type:"terminal",value:0},
+ {label:"Varistor MOV",type:"thermistor",sub:"ptc",value:100000},{label:"Polyfuse resettable",type:"fuse",value:1}]));
+const PART_COUNT=CAT.reduce((a,c)=>a+c.items.length,0);
+/* ---------- part geometry ---------- */
+function pinsFor(p){
+ const t=p.type;
+ const two=(a,b,d)=>[{name:a,dx:-d,dy:0},{name:b,dx:d,dy:0}];
+ switch(t){
+  case "resistor":case "cap":case "ecap":case "inductor":case "diode":case "zener":case "schottky":
+  case "led":case "thermistor":case "ldr":case "fuse":case "crystal":case "switch":case "pushbutton":
+   return two(t==="led"||t==="diode"||t==="zener"||t==="schottky"?"A":(t==="ecap"?"+":"1"),
+              t==="led"||t==="diode"||t==="zener"||t==="schottky"?"K":(t==="ecap"?"−":"2"),45);
+  case "battery":case "acsource":case "funcgen":return[{name:"+",dx:0,dy:-45},{name:"−",dx:0,dy:45}];
+  case "ground":return[{name:"GND",dx:0,dy:-25}];
+  case "rail":return[{name:"+"+p.value+"V",dx:0,dy:30}];
+  case "terminal":return[{name:"T",dx:0,dy:30}];
+  case "pot":return[{name:"1",dx:-45,dy:0},{name:"W",dx:0,dy:-40},{name:"2",dx:45,dy:0}];
+  case "spdt":return[{name:"COM",dx:-45,dy:0},{name:"A",dx:45,dy:-25},{name:"B",dx:45,dy:25}];
+  case "transistor":return[{name:"B",dx:-45,dy:0},{name:"C",dx:30,dy:-40},{name:"E",dx:30,dy:40}];
+  case "mosfet":return[{name:"G",dx:-45,dy:0},{name:"D",dx:30,dy:-40},{name:"S",dx:30,dy:40}];
+  case "regulator":return[{name:"IN",dx:-45,dy:20},{name:"GND",dx:0,dy:45},{name:"OUT",dx:45,dy:20}];
+  case "transformer":return p.sub==="ct"?
+   [{name:"P1",dx:-50,dy:-30},{name:"P2",dx:-50,dy:30},{name:"S1",dx:50,dy:-35},{name:"CT",dx:50,dy:0},{name:"S2",dx:50,dy:35}]:
+   [{name:"P1",dx:-50,dy:-30},{name:"P2",dx:-50,dy:30},{name:"S1",dx:50,dy:-30},{name:"S2",dx:50,dy:30}];
+  case "relay":return[{name:"COIL+",dx:-50,dy:-30},{name:"COIL−",dx:-50,dy:30},{name:"COM",dx:50,dy:-30},{name:"NO",dx:50,dy:0},{name:"NC",dx:50,dy:30}];
+  case "motor":case "buzzer":case "lamp":return two("+","−",45);
+  case "sevenseg":return[{name:"COM",dx:0,dy:50},{name:"a",dx:-45,dy:-35},{name:"b",dx:45,dy:-35},{name:"c",dx:45,dy:0},{name:"d",dx:0,dy:-50},{name:"e",dx:-45,dy:0},{name:"f",dx:-45,dy:35},{name:"g",dx:45,dy:35}];
+  case "ic555":return dipPins(["GND","TRIG","OUT","RESET","CTRL","THRES","DIS","VCC"]);
+  case "opamp":return dipPins(["OUT","−IN","+IN","V−","NC","NC2","+V","NC3"]);
+  case "logic":return p.sub==="not"?dipPins(["A","Y","NC","GND","NC2","NC3","NC4","VCC"]):dipPins(["A","B","Y","GND","NC","NC2","NC3","VCC"]);
+  case "mcu":return dipPins(["VCC","GND","D2","D3","D4","D5","A0","A1","TX","RX","RST","5V","3V3","VIN"]);
+  default:return dipPins(["1","2","3","4","5","6","7","8"]);
+ }
+}
+function dipPins(names){const n=names.length,half=Math.ceil(n/2),out=[];
+ names.forEach((nm,i)=>{if(i<half)out.push({name:nm,dx:-55,dy:-((half-1)*22)/2+i*22});
+ else out.push({name:nm,dx:55,dy:((half-1)*22)/2-(i-half)*22})});return out}
+function pinPos(p,pin){const r=(p.rot||0)*Math.PI/180,c=Math.cos(r),s=Math.sin(r);
+ return{x:p.x+pin.dx*c-pin.dy*s,y:p.y+pin.dx*s+pin.dy*c}}
+function partById(id){return parts.find(p=>p.id===id)}
+/* ---------- drawing ---------- */
+const NS="http://www.w3.org/2000/svg";
+function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);
+ for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e}
+function txt(parent,x,y,s,size,fill,anchor){const t=el("text",{x,y,"font-size":size||13,fill:fill||"#b3e5fc","text-anchor":anchor||"middle","font-weight":"600"},parent);t.textContent=s;return t}
+const INK="#e1f5fe",ACC="#29b6f6";
+function line(g,x1,y1,x2,y2,c,w){el("line",{x1,y1,x2,y2,stroke:c||INK,"stroke-width":w||2.5,"stroke-linecap":"round"},g)}
+function drawPart(g,p){
+ const phys=mode==="physical",t=p.type;
+ const bright=simRes&&simRes.bright[p.id]||0;
+ if(t==="resistor"||t==="thermistor"||t==="ldr"||t==="fuse"){
+   line(g,-45,0,-22,0);line(g,22,0,45,0);
+   if(phys&&t==="resistor"){el("rect",{x:-24,y:-9,width:48,height:18,rx:9,fill:"#d7b98a",stroke:"#8d6e63"},g);
+     bandColors(p.value).forEach((c,i)=>el("rect",{x:-16+i*9,y:-9,width:5,height:18,fill:c},g));}
+   else if(t==="fuse"){el("rect",{x:-22,y:-8,width:44,height:16,rx:8,fill:phys?"#cfd8dc":"none",stroke:INK,"stroke-width":2.5},g);line(g,-22,0,22,0,ACC)}
+   else{let d="M-22 0";for(let i=0;i<6;i++)d+=" L"+(-18+i*7.2)+" "+(i%2?9:-9);d+=" L22 0";
+     el("path",{d,fill:"none",stroke:INK,"stroke-width":2.5},g);
+     if(t!=="resistor")txt(g,0,-18,t==="ldr"?"☀":"🌡",15);}
+ }else if(t==="cap"||t==="ecap"){
+   line(g,-45,0,-6,0);line(g,6,0,45,0);
+   if(phys&&t==="ecap"){el("rect",{x:-14,y:-20,width:28,height:40,rx:5,fill:"#263238",stroke:"#90a4ae"},g);
+     el("rect",{x:4,y:-20,width:10,height:40,fill:"#eceff1"},g);txt(g,-4,5,"−",16,"#fff");}
+   else{line(g,-6,-18,-6,18);if(t==="ecap"){el("path",{d:"M8 -18 Q14 0 8 18",fill:"none",stroke:INK,"stroke-width":2.5},g);txt(g,-16,-20,"+",16)}
+     else line(g,6,-18,6,18);}
+ }else if(t==="inductor"){line(g,-45,0,-24,0);line(g,24,0,45,0);
+   let d="M-24 0";for(let i=0;i<4;i++)d+=" a6 6 0 0 1 12 0";
+   el("path",{d,fill:"none",stroke:phys?"#b87333":INK,"stroke-width":3},g);
+ }else if(t==="diode"||t==="zener"||t==="schottky"||t==="led"){
+   line(g,-45,0,-12,0);line(g,12,0,45,0);
+   const col=t==="led"?(p.color||"#e53935"):INK;
+   if(phys&&t==="led"){el("path",{d:"M-12 12 L-12 -8 a12 12 0 0 1 24 0 L12 12 Z",fill:col,opacity:0.35+0.65*bright,stroke:col,"stroke-width":2},g);
+     if(bright>0.05)el("circle",{cx:0,cy:0,r:26+18*bright,fill:col,opacity:0.25*bright},g);}
+   else{el("path",{d:"M-12 -13 L-12 13 L12 0 Z",fill:t==="led"?col:"none",fillOpacity:t==="led"?0.3+0.7*bright:0,stroke:col,"stroke-width":2.5},g);
+     line(g,12,-13,12,13,col);
+     if(t==="zener"){line(g,12,-13,5,-18,col);line(g,12,13,19,18,col)}
+     if(t==="schottky"){line(g,12,-13,6,-13,col);line(g,12,13,18,13,col)}
+     if(t==="led"){txt(g,16,-16,"↗",15,col);txt(g,24,-8,"↗",15,col);
+       if(bright>0.05)el("circle",{cx:0,cy:0,r:24+16*bright,fill:col,opacity:0.22*bright},g);}}
+ }else if(t==="transistor"||t==="mosfet"){
+   line(g,-45,0,-8,0);line(g,30,-40,30,-14);line(g,30,40,30,14);
+   if(phys){el("path",{d:"M-14 18 L-14 -18 a14 14 0 0 1 28 0 L14 18 Z",fill:"#212121",stroke:"#616161"},g);
+     txt(g,0,5,t==="mosfet"?"FET":"TR",11,"#eee");}
+   else{el("circle",{cx:4,cy:0,r:24,fill:"none",stroke:INK,"stroke-width":2.5},g);
+     if(t==="transistor"){line(g,-6,-14,-6,14);line(g,-6,-8,20,-20);line(g,-6,8,20,20);
+       txt(g,24,26,p.sub==="pnp"?"◀":"▶",13,ACC);}
+     else{line(g,-8,-14,-8,14);line(g,2,-16,2,-6);line(g,2,-4,2,4);line(g,2,6,2,16);
+       line(g,2,-11,20,-18);line(g,2,11,20,18);txt(g,24,26,p.sub==="p"?"◀":"▶",13,ACC);}}
+ }else if(t==="battery"||t==="acsource"||t==="funcgen"){
+   line(g,0,-45,0,-14);line(g,0,14,0,45);
+   if(t==="battery"){if(phys){el("rect",{x:-13,y:-26,width:26,height:52,rx:5,fill:"#37474f",stroke:"#90a4ae"},g);
+       el("rect",{x:-13,y:-26,width:26,height:16,fill:"#c62828"},g);txt(g,0,14,p.value+"V",12,"#fff");}
+     else{line(g,-20,-8,20,-8);line(g,-9,8,9,8,INK,5);txt(g,26,-8,"+",16);txt(g,26,14,"−",16);}}
+   else{el("circle",{cx:0,cy:0,r:20,fill:phys?"#37474f":"none",stroke:INK,"stroke-width":2.5},g);
+     txt(g,0,6,t==="acsource"?"~":"∿",22);}
+ }else if(t==="ground"){line(g,0,-25,0,0);line(g,-18,0,18,0);line(g,-12,7,12,7);line(g,-6,14,6,14);}
+ else if(t==="rail"||t==="terminal"){line(g,0,30,0,8);
+   el("rect",{x:-26,y:-16,width:52,height:24,rx:5,fill:phys?"#b71c1c":"none",stroke:INK,"stroke-width":2.5},g);
+   txt(g,0,1,t==="rail"?("+"+p.value+"V"):"T",13,phys?"#fff":INK);}
+ else if(t==="pot"){line(g,-45,0,-22,0);line(g,22,0,45,0);line(g,0,-40,0,-12);
+   el("rect",{x:-22,y:-9,width:44,height:18,fill:phys?"#455a64":"none",stroke:INK,"stroke-width":2.5},g);
+   txt(g,0,28,Math.round((p.pos==null?0.5:p.pos)*100)+"%",12,ACC);}
+ else if(t==="switch"||t==="pushbutton"){line(g,-45,0,-16,0);line(g,16,0,45,0);
+   el("circle",{cx:-16,cy:0,r:3.5,fill:INK},g);el("circle",{cx:16,cy:0,r:3.5,fill:INK},g);
+   if(p.on)line(g,-16,0,16,0,ACC,3.5);else line(g,-16,0,12,-16,ACC,3.5);
+   txt(g,0,28,p.on?"ON":"OFF",12,p.on?"#69f0ae":"#90a4ae");}
+ else if(t==="spdt"){line(g,-45,0,-16,0);line(g,16,-25,45,-25);line(g,16,25,45,25);
+   el("circle",{cx:-16,cy:0,r:3.5,fill:INK},g);
+   line(g,-16,0,16,p.on?25:-25,ACC,3.5);txt(g,0,42,p.on?"B":"A",12,ACC);}
+ else if(t==="transformer"){
+   line(g,-50,-30,-18,-30);line(g,-50,30,-18,30);line(g,18,-30,50,-30);line(g,18,30,50,30);
+   if(p.sub==="ct")line(g,18,0,50,0);
+   [-30,-10,10].forEach(y=>el("path",{d:"M-18 "+y+" a10 10 0 0 1 0 20",fill:"none",stroke:phys?"#b87333":INK,"stroke-width":2.5},g));
+   [-30,-10,10].forEach(y=>el("path",{d:"M18 "+y+" a10 10 0 0 0 0 20",fill:"none",stroke:phys?"#b87333":INK,"stroke-width":2.5},g));
+   line(g,-4,-38,-4,38,ACC,2);line(g,4,-38,4,38,ACC,2);
+   if(phys)el("rect",{x:-26,y:-42,width:52,height:84,fill:"none",stroke:"#78909c","stroke-width":2},g);
+ }else if(t==="relay"){el("rect",{x:-34,y:-38,width:68,height:76,rx:6,fill:phys?"#1565c0":"none",stroke:INK,"stroke-width":2.5},g);
+   txt(g,0,-12,"RELAY",12,phys?"#fff":INK);txt(g,0,8,p.value+"V",12,phys?"#fff":ACC);
+   txt(g,0,26,simRes&&simRes.bright[p.id]>0.5?"CLICKED":"",11,"#69f0ae");}
+ else if(t==="motor"||t==="buzzer"||t==="lamp"){
+   line(g,-45,0,-22,0);line(g,22,0,45,0);
+   el("circle",{cx:0,cy:0,r:22,fill:phys?"#37474f":"none",stroke:INK,"stroke-width":2.5},g);
+   if(t==="lamp"){line(g,-13,-13,13,13);line(g,13,-13,-13,13);
+     if(bright>0.03)el("circle",{cx:0,cy:0,r:30+20*bright,fill:"#ffee58",opacity:0.35*bright},g);}
+   else txt(g,0,7,t==="motor"?"M":"♪",20,bright>0.1?"#69f0ae":INK);
+ }else if(t==="sevenseg"){el("rect",{x:-30,y:-42,width:60,height:84,rx:6,fill:"#111",stroke:"#616161"},g);
+   const on=simRes&&simRes.segs&&simRes.segs[p.id]||{};
+   const seg={a:[0,-32],b:[16,-16],c:[16,16],d:[0,32],e:[-16,16],f:[-16,-16],g:[0,0]};
+   for(const k in seg)el("rect",{x:seg[k][0]-9,y:seg[k][1]-3,width:18,height:6,rx:3,
+     fill:on[k]?"#ff1744":"#331111"},g);
+ }else{ /* ICs, logic, mcu, regulator */
+   const pins=pinsFor(p),half=Math.ceil(pins.length/2),h=Math.max(56,half*22+16);
+   const w=t==="mcu"?86:74;
+   el("rect",{x:-w/2,y:-h/2,width:w,height:h,rx:phys?3:6,fill:phys?"#212121":"#0d2c4d",stroke:INK,"stroke-width":2.5},g);
+   if(phys)el("path",{d:"M-10 "+(-h/2)+" a10 10 0 0 0 20 0",fill:"#424242"},g);
+   const name=(p.label||"").replace(/^IC /,"").split(" ")[0];
+   txt(g,0,4,name,13,"#fff");
+   if(t==="regulator")txt(g,0,20,p.value+"V out",11,ACC);
+   pins.forEach(pin=>{line(g,pin.dx,pin.dy,pin.dx>0?w/2:-w/2,pin.dy);
+     if(!phys)txt(g,pin.dx>0?w/2-4:-w/2+4,pin.dy+4,pin.name,10,"#81d4fa",pin.dx>0?"end":"start");});
+ }
+ const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal) /,"");
+ txt(g,0,(t==="battery"||t==="ground")?62:52,lbl,12,"#b3e5fc");
+ if(sel===p.id)el("rect",{x:-62,y:-58,width:124,height:124,fill:"none",stroke:"#ffd54f","stroke-width":2,"stroke-dasharray":"6 5",rx:10},g);
+}
+function bandColors(v){const cols=["#000","#795548","#e53935","#fb8c00","#fdd835","#43a047","#1e88e5","#8e24aa","#9e9e9e","#fff"];
+ let s=String(Math.round(v));if(v<10)s=String(v*10);
+ const d1=+s[0]||0,d2=+s[1]||0,mult=Math.max(0,s.length-2);
+ return[cols[d1],cols[d2],cols[Math.min(9,mult)],"#c9a227"]}
+function render(){
+ world.setAttribute("transform","translate("+view.x+","+view.y+") scale("+view.k+")");
+ gW.innerHTML="";gP.innerHTML="";gPin.innerHTML="";
+ wires.forEach(w=>{
+   const a=partById(w.a.pid),b=partById(w.b.pid);if(!a||!b)return;
+   const pa=pinPos(a,pinsFor(a).find(q=>q.name===w.a.pin)||{dx:0,dy:0});
+   const pb=pinPos(b,pinsFor(b).find(q=>q.name===w.b.pin)||{dx:0,dy:0});
+   const mx=(pa.x+pb.x)/2;
+   const path=el("path",{d:"M"+pa.x+" "+pa.y+" L"+mx+" "+pa.y+" L"+mx+" "+pb.y+" L"+pb.x+" "+pb.y,
+     fill:"none",stroke:w.color,"stroke-width":4,"stroke-linejoin":"round",opacity:0.95},gW);
+   path.dataset.wire=w.id;
+   if(simOn&&simRes){const cur=Math.abs(simRes.wireCur[w.id]||0);
+     if(cur>1e-6){const f=el("path",{d:path.getAttribute("d"),fill:"none",stroke:"#ffee58",
+       "stroke-width":2.5,"stroke-dasharray":"2 14",opacity:0.95},gW);
+       const dur=Math.max(0.25,Math.min(3,0.02/Math.max(cur,1e-4)));
+       f.innerHTML='<animate attributeName="stroke-dashoffset" from="16" to="0" dur="'+dur+'s" repeatCount="indefinite"/>';}}
+   el("circle",{cx:pa.x,cy:pa.y,r:4,fill:w.color},gW);
+   el("circle",{cx:pb.x,cy:pb.y,r:4,fill:w.color},gW);
+ });
+ parts.forEach(p=>{const g=el("g",{transform:"translate("+p.x+","+p.y+") rotate("+(p.rot||0)+")"},gP);
+   g.dataset.part=p.id;drawPart(g,p);});
+ parts.forEach(p=>{pinsFor(p).forEach(pin=>{const pos=pinPos(p,pin);
+   const c=el("circle",{cx:pos.x,cy:pos.y,r:11,fill:"rgba(41,182,246,0.18)",stroke:"#29b6f6","stroke-width":1.5,class:"pin"},gPin);
+   c.dataset.pid=p.id;c.dataset.pin=pin.name;
+   if(simOn&&simRes&&simRes.pinV[p.id+":"+pin.name]!=null)
+     txt(gPin,pos.x,pos.y-15,simRes.pinV[p.id+":"+pin.name].toFixed(1)+"V",11,"#ffee58");
+ });});
+ if(wireFrom){const p=partById(wireFrom.pid);
+   if(p){const pos=pinPos(p,pinsFor(p).find(q=>q.name===wireFrom.pin));
+     el("circle",{cx:pos.x,cy:pos.y,r:16,fill:"none",stroke:"#ffd54f","stroke-width":3},gPin);}}
+}
+/* ---------- simulation (DC, simplified models) ---------- */
+function simulate(){
+ const parent={};
+ const key=(pid,pin)=>pid+":"+pin;
+ function find(a){parent[a]=parent[a]||a;return parent[a]===a?a:(parent[a]=find(parent[a]))}
+ function union(a,b){parent[find(a)]=find(b)}
+ parts.forEach(p=>pinsFor(p).forEach(pin=>find(key(p.id,pin.name))));
+ wires.forEach(w=>union(key(w.a.pid,w.a.pin),key(w.b.pid,w.b.pin)));
+ let ref=null;
+ parts.forEach(p=>{if(p.type==="ground")ref=find(key(p.id,"GND"))});
+ if(!ref){const src=parts.find(p=>["battery","acsource","funcgen","rail"].includes(p.type));
+   if(src)ref=find(key(src.id,src.type==="rail"?pinsFor(src)[0].name:"−"));}
+ const nodes={};let nn=0;
+ parts.forEach(p=>pinsFor(p).forEach(pin=>{const r=find(key(p.id,pin.name));
+   if(r!==ref&&!(r in nodes))nodes[r]=nn++}));
+ const nodeOf=(pid,pin)=>{const r=find(key(pid,pin));return r===ref?-1:nodes[r]};
+ let prevV={},result=null;
+ for(let iter=0;iter<25;iter++){
+  const vsrcs=[];const elems=[];
+  const R=(a,b,r,pid)=>elems.push({kind:"r",a,b,r:Math.max(r,1e-4),pid});
+  const VS=(a,b,v,pid)=>{elems.push({kind:"v",a,b,v,pid,vi:vsrcs.length});vsrcs.push(1)};
+  const DIODE=(a,b,vf,pid)=>{const va=prevV[a]||0,vb=prevV[b]||0;
+    if(va-vb>vf-0.15){elems.push({kind:"d",a,b,vf,r:6,pid})}else R(a,b,1e8,pid)};
+  parts.forEach(p=>{
+   const N=name=>nodeOf(p.id,name),t=p.type;
+   if(t==="resistor"||t==="thermistor"||t==="ldr")R(N("1"),N("2"),p.value||1000,p.id);
+   else if(t==="pot"){const pos=p.pos==null?0.5:p.pos;
+     R(N("1"),N("W"),Math.max(1,p.value*(1-pos)),p.id);R(N("W"),N("2"),Math.max(1,p.value*pos),p.id);}
+   else if(t==="inductor"){if(SIM_DT){elems.push({kind:"l",a:N("1"),b:N("2"),l:p.value||1e-3,pid:p.id})}else R(N("1"),N("2"),1,p.id)}
+   else if(t==="fuse")R(N("1"),N("2"),0.1,p.id);
+   else if(t==="cap"||t==="ecap"){if(SIM_DT){elems.push({kind:"c",a:N(pinsFor(p)[0].name),b:N(pinsFor(p)[1].name),c:p.value||1e-6,pid:p.id})}else R(N(pinsFor(p)[0].name),N(pinsFor(p)[1].name),1e9,p.id)}
+   else if(t==="crystal")R(N("1"),N("2"),1e9,p.id);
+   else if(t==="diode"||t==="schottky")DIODE(N("A"),N("K"),p.value||0.7,p.id);
+   else if(t==="led")DIODE(N("A"),N("K"),p.value||2,p.id);
+   else if(t==="zener"){const va=prevV[N("A")]||0,vb=prevV[N("K")]||0;
+     if(vb-va>(p.value||5.1)-0.15)elems.push({kind:"d",a:N("K"),b:N("A"),vf:p.value,r:8,pid:p.id});
+     else DIODE(N("A"),N("K"),0.7,p.id);}
+   else if(t==="battery"||t==="acsource"||t==="funcgen")VS(N("+"),N("−"),p.value||5,p.id);
+   else if(t==="rail")VS(N(pinsFor(p)[0].name),-1,p.value||5,p.id);
+   else if(t==="switch"||t==="pushbutton"){if(p.on)R(N("1"),N("2"),0.01,p.id)}
+   else if(t==="spdt")R(N("COM"),N(p.on?"B":"A"),0.01,p.id);
+   else if(t==="lamp"||t==="motor"||t==="buzzer")R(N("+"),N("−"),p.value||50,p.id);
+   else if(t==="transistor"){const vb=prevV[N("B")]||0,ve=prevV[N("E")]||0,vc=prevV[N("C")]||0;
+     const on=p.sub==="pnp"?(ve-vb>0.6):(vb-ve>0.6);
+     R(N("B"),N("E"),on?800:1e8,p.id);R(N("C"),N("E"),on?40:1e8,p.id);}
+   else if(t==="mosfet"){const vg=prevV[N("G")]||0,vs=prevV[N("S")]||0;
+     const on=p.sub==="p"?(vs-vg>(p.value||2.5)):(vg-vs>(p.value||2.5));
+     R(N("D"),N("S"),on?1.5:1e8,p.id);R(N("G"),N("S"),1e8,p.id);}
+   else if(t==="regulator"){const vin=prevV[N("IN")]||0;
+     const out=Math.sign(p.value)*Math.min(Math.abs(p.value),Math.max(0,Math.abs(vin)-1.5));
+     R(N("IN"),N("GND"),5000,p.id);VS(N("OUT"),N("GND"),out,p.id);}
+   else if(t==="transformer"){R(N("P1"),N("P2"),120,p.id);
+     const vp=(prevV[N("P1")]||0)-(prevV[N("P2")]||0);
+     if(p.sub==="ct"){VS(N("S1"),N("CT"),vp*p.value,p.id);VS(N("CT"),N("S2"),vp*p.value,p.id);}
+     else VS(N("S1"),N("S2"),vp*p.value,p.id);}
+   else if(t==="relay"){R(N("COIL+"),N("COIL−"),200,p.id);
+     const vc=Math.abs((prevV[N("COIL+")]||0)-(prevV[N("COIL−")]||0));
+     R(N("COM"),N(vc>p.value*0.6?"NO":"NC"),0.01,p.id);}
+   else if(t==="sevenseg"){["a","b","c","d","e","f","g"].forEach(s=>DIODE(N(s),N("COM"),p.value||2,p.id));}
+   else if(t==="logic"){R(N("VCC"),N("GND"),2000,p.id);
+     const vcc=prevV[N("VCC")]||0,hi=vcc*0.55;
+     const A=(prevV[N("A")]||0)>hi,B=p.sub==="not"?false:(prevV[N("B")]||0)>hi;
+     let y=false;if(p.sub==="and")y=A&&B;else if(p.sub==="or")y=A||B;
+     else if(p.sub==="nand")y=!(A&&B);else if(p.sub==="nor")y=!(A||B);
+     else if(p.sub==="xor")y=A!==B;else if(p.sub==="not")y=!A;
+     if(vcc>2)VS(N("Y"),N("GND"),y?vcc-0.3:0.1,p.id);}
+   else if(t==="ic555"){R(N("VCC"),N("GND"),1500,p.id);
+     const vcc=prevV[N("VCC")]||0;
+     if(vcc>3){let out=p._out==null?1:p._out;
+       const th=prevV[N("THRES")]||0,tr=prevV[N("TRIG")]||0;
+       if(SIM_DT){if(th>vcc*2/3)out=0;else if(tr<vcc/3)out=1;p._out=out;}
+       VS(N("OUT"),N("GND"),out?vcc-1.5:0.1,p.id);}}
+   else if(t==="opamp"){R(N("+V"),N("V−"),3000,p.id);
+     const vp=prevV[N("+IN")]||0,vn=prevV[N("−IN")]||0,rail=prevV[N("+V")]||0;
+     if(rail>2)VS(N("OUT"),N("V−"),vp>vn?rail-1.5:0.2,p.id);}
+   else if(t==="mcu"){R(N("VCC"),N("GND"),800,p.id);
+     const vin=Math.max(prevV[N("VCC")]||0,prevV[N("VIN")]||0);
+     if(vin>3){VS(N("5V"),N("GND"),5,p.id);VS(N("3V3"),N("GND"),3.3,p.id);}}
+   else if(t==="ic"){const pins=pinsFor(p);
+     R(N(pins[0].name),N(pins[3].name),3000,p.id);}
+  });
+  const n=nn+vsrcs.length;
+  if(n===0){result={V:{},cur:{},bright:{},pinV:{},wireCur:{},segs:{},ref,nodes};break}
+  const A=Array.from({length:n},()=>new Float64Array(n+1));
+  const stampG=(a,b,g)=>{if(a>=0)A[a][a]+=g;if(b>=0)A[b][b]+=g;
+    if(a>=0&&b>=0){A[a][b]-=g;A[b][a]-=g}};
+  elems.forEach(e=>{
+   if(e.kind==="r")stampG(e.a,e.b,1/e.r);
+   else if(e.kind==="c"){const g=e.c/SIM_DT;stampG(e.a,e.b,g);const i=g*(capState[e.pid]||0);
+     if(e.a>=0)A[e.a][n]+=i;if(e.b>=0)A[e.b][n]-=i;}
+   else if(e.kind==="l"){const g=SIM_DT/Math.max(e.l,1e-9);stampG(e.a,e.b,g);const i=indState[e.pid]||0;
+     if(e.a>=0)A[e.a][n]-=i;if(e.b>=0)A[e.b][n]+=i;}
+   else if(e.kind==="d"){const g=1/e.r;stampG(e.a,e.b,g);
+     const i=e.vf*g;if(e.a>=0)A[e.a][n]+=i;if(e.b>=0)A[e.b][n]-=i;}
+   else if(e.kind==="v"){const k=nn+e.vi;
+     if(e.a>=0){A[e.a][k]+=1;A[k][e.a]+=1}
+     if(e.b>=0){A[e.b][k]-=1;A[k][e.b]-=1}
+     A[k][n]=e.v;}
+  });
+  for(let i=0;i<nn;i++)A[i][i]+=1e-10;
+  /* gaussian elimination */
+  let singular=false;
+  for(let c=0;c<n;c++){let piv=c;
+    for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[piv][c]))piv=r;
+    if(Math.abs(A[piv][c])<1e-12){singular=true;continue}
+    [A[c],A[piv]]=[A[piv],A[c]];
+    for(let r=0;r<n;r++){if(r===c)continue;const f=A[r][c]/A[c][c];
+      if(f===0)continue;for(let k=c;k<=n;k++)A[r][k]-=f*A[c][k];}}
+  const x=new Float64Array(n);
+  for(let i=0;i<n;i++)x[i]=Math.abs(A[i][i])<1e-12?0:A[i][n]/A[i][i];
+  const V={};for(let i=0;i<nn;i++)V[i]=x[i];V[-1]=0;
+  const cur={},bright={},segs={};
+  elems.forEach(e=>{let i=0;
+    if(e.kind==="r")i=((V[e.a]||0)-(V[e.b]||0))/e.r;
+    else if(e.kind==="c")i=(e.c/SIM_DT)*(((V[e.a]||0)-(V[e.b]||0))-(capState[e.pid]||0));
+    else if(e.kind==="l")i=(indState[e.pid]||0)+(SIM_DT/Math.max(e.l,1e-9))*((V[e.a]||0)-(V[e.b]||0));
+    else if(e.kind==="d")i=((V[e.a]||0)-(V[e.b]||0)-e.vf)/e.r;
+    else if(e.kind==="v")i=-x[nn+e.vi];
+    cur[e.pid]=(cur[e.pid]||0)+Math.abs(i);e._i=i;});
+  parts.forEach(p=>{
+    if(p.type==="led")bright[p.id]=Math.min(1,Math.abs(cur[p.id]||0)/0.02);
+    else if(p.type==="lamp")bright[p.id]=Math.min(1,Math.abs(cur[p.id]||0)/0.15);
+    else if(p.type==="motor"||p.type==="buzzer")bright[p.id]=Math.abs(cur[p.id]||0)>0.005?1:0;
+    else if(p.type==="relay"){const vc=Math.abs((V[nodeOf(p.id,"COIL+")]||0)-(V[nodeOf(p.id,"COIL−")]||0));
+      bright[p.id]=vc>p.value*0.6?1:0;}
+    else if(p.type==="sevenseg"){segs[p.id]={};
+      ["a","b","c","d","e","f","g"].forEach(s=>{
+        const vd=(V[nodeOf(p.id,s)]||0)-(V[nodeOf(p.id,"COM")]||0);
+        segs[p.id][s]=vd>1.6;});}
+  });
+  const pinV={},pinCur={};
+  parts.forEach(p=>pinsFor(p).forEach(pin=>{
+    pinV[p.id+":"+pin.name]=V[nodeOf(p.id,pin.name)]||0;
+    pinCur[p.id+":"+pin.name]=cur[p.id]||0;}));
+  const wireCur={};
+  wires.forEach(w=>{wireCur[w.id]=Math.min(pinCur[w.a.pid+":"+w.a.pin]||0,pinCur[w.b.pid+":"+w.b.pin]||0)});
+  result={V,cur,bright,pinV,wireCur,segs,ref,nodes,singular,nodeOf,elems};
+  let delta=0;for(const k in V)delta=Math.max(delta,Math.abs(V[k]-(prevV[k]||0)));
+  prevV=V;if(delta<1e-4&&iter>3)break;
+ }
+ return result;
+}
+/* ---------- diagnostics ---------- */
+function diagnose(){
+ const tips=[];const T=(cls,msg)=>tips.push({cls,msg});
+ if(!parts.length){T("good","Board is empty. Tap ➕ Parts and add a battery, then build from there.");return tips}
+ const hasGround=parts.some(p=>p.type==="ground");
+ const sources=parts.filter(p=>["battery","acsource","funcgen","rail"].includes(p.type));
+ if(!sources.length)T("bad","<b>No power source.</b> Nothing can run. Fix: add a battery or DC supply from Power, wire + to your circuit and − to ground.");
+ if(!hasGround)T("bad","<b>No ground (GND).</b> Voltages need a 0V reference. Fix: add Ground from Fuses/misc and wire it to the battery − side.");
+ const wired=new Set();wires.forEach(w=>{wired.add(w.a.pid+":"+w.a.pin);wired.add(w.b.pid+":"+w.b.pin)});
+ parts.forEach(p=>{
+   const pins=pinsFor(p),conn=pins.filter(pin=>wired.has(p.id+":"+pin.name));
+   if(conn.length===0)T("bad","<b>"+p.label+" is not connected at all.</b> Fix: tap one of its pins, then tap the pin it should join.");
+   else if(conn.length===1&&!["ground","rail","terminal"].includes(p.type))
+     T("","<b>"+p.label+" has only one wire.</b> Current needs a complete loop in and out. Fix: wire its other pin too.");
+ });
+ {const par={};const f=a=>{par[a]=par[a]||a;return par[a]===a?a:(par[a]=f(par[a]))};
+  wires.forEach(w=>{par[f(w.a.pid+":"+w.a.pin)]=f(w.b.pid+":"+w.b.pin)});
+  sources.forEach(s=>{if(s.type!=="rail"&&f(s.id+":+")===f(s.id+":−"))
+    T("bad","<b>Short circuit!</b> "+s.label+" + and − are wired straight together. Fix: remove that wire and put a load (resistor/LED/motor) in the loop.");});}
+ if(simRes){
+  sources.forEach(s=>{const i=Math.abs(simRes.cur[s.id]||0);
+    if(i>2)T("bad","<b>Short circuit!</b> "+s.label+" is pushing "+i.toFixed(1)+"A — + and − are joined with almost no resistance. Fix: check for a wire straight across the supply and add a load/resistor in series.");});
+  parts.forEach(p=>{
+   const i=Math.abs(simRes.cur[p.id]||0);
+   if(p.type==="led"){
+     const va=simRes.pinV[p.id+":A"]||0,vk=simRes.pinV[p.id+":K"]||0;
+     if(vk-va>1)T("bad","<b>"+p.label+" is backwards.</b> LEDs only light one way. Fix: swap its wires — anode (A, long leg) toward +, cathode (K) toward −.");
+     else if(i>0.03)T("bad","<b>"+p.label+" is getting "+Math.round(i*1000)+"mA — too much!</b> LEDs want about 20mA and will burn out. Fix: add a series resistor (try 220Ω–1kΩ).");
+     else if(va-vk>0.5&&i<0.0005)T("","<b>"+p.label+" has voltage but barely any current.</b> Fix: check the series resistor isn't huge and the loop is complete.");
+   }
+   if(p.type==="resistor"&&p.value>0){const pw=i*i*p.value;
+     if(pw>0.25)T("bad","<b>"+p.label+" is overheating</b> ("+pw.toFixed(2)+"W, typical rating 0.25W). Fix: use a higher resistance or a higher-wattage resistor.");}
+   if(p.type==="ecap"){const vp=simRes.pinV[p.id+":+"]||0,vn=simRes.pinV[p.id+":−"]||0;
+     if(vn-vp>0.5)T("bad","<b>"+p.label+" is reversed.</b> Electrolytic caps can vent/pop backwards. Fix: + leg toward the higher voltage, stripe (−) toward ground.");}
+   if((p.type==="relay"||p.type==="motor")){
+     const hasDiode=parts.some(q=>["diode","schottky"].includes(q.type)&&
+       wires.some(w=>(w.a.pid===q.id||w.b.pid===q.id)));
+     if(!hasDiode)T("","<b>"+p.label+" has no flyback diode.</b> Coils kick back a voltage spike when they switch off. Fix: wire a 1N4007 across it, cathode (stripe) to +.");
+   }
+   if(["ic555","logic","mcu","opamp"].includes(p.type)){
+     const vccPin=p.type==="opamp"?"+V":"VCC",gndPin=p.type==="opamp"?"V−":"GND";
+     const v=(simRes.pinV[p.id+":"+vccPin]||0)-(simRes.pinV[p.id+":"+gndPin]||0);
+     if(v<2)T("bad","<b>"+p.label+" has no supply power</b> ("+v.toFixed(1)+"V on its power pins). Fix: wire "+vccPin+" to +"+(p.value||5)+"V and "+gndPin+" to ground.");
+     else if(v>(p.value||5)+1.5)T("bad","<b>"+p.label+" supply is "+v.toFixed(1)+"V — too high</b> for a "+(p.value||5)+"V part. Fix: lower the supply or add a regulator (7805 / AMS1117).");
+   }
+   if(p.type==="transistor"||p.type==="mosfet"){
+     const g=p.type==="mosfet"?"G":"B";
+     if(!wired.has(p.id+":"+g))T("","<b>"+p.label+" "+(g==="G"?"gate":"base")+" is floating</b> (not wired). It will behave randomly. Fix: wire it to a control signal, with a pull-down resistor to ground.");
+   }
+  });
+ }
+ if(!tips.length)T("good","✅ No problems found. Circuit looks healthy — press ▶ Test and watch the current flow.");
+ return tips;
+}
+/* ---------- SPICE netlist export ---------- */
+function spiceNetlist(){
+ const parent={};const key=(a,b)=>a+":"+b;
+ const find=a=>{parent[a]=parent[a]||a;return parent[a]===a?a:(parent[a]=find(parent[a]))};
+ parts.forEach(p=>pinsFor(p).forEach(pin=>find(key(p.id,pin.name))));
+ wires.forEach(w=>{parent[find(key(w.a.pid,w.a.pin))]=find(key(w.b.pid,w.b.pin))});
+ let ref=null;parts.forEach(p=>{if(p.type==="ground")ref=find(key(p.id,"GND"))});
+ const names={};let n=1;
+ const node=(pid,pin)=>{const r=find(key(pid,pin));if(r===ref)return"0";
+   if(!names[r])names[r]="n"+(n++);return names[r]};
+ const cnt={};const nm=pre=>pre+(cnt[pre]=(cnt[pre]||0)+1);
+ const lines=["* Circuit Lab netlist (SPICE-compatible, simplified models)","* "+PART_COUNT+"-part catalog; node 0 = ground"];
+ parts.forEach(p=>{const N=x=>node(p.id,x),t=p.type;
+  if(t==="resistor"||t==="thermistor"||t==="ldr")lines.push(nm("R")+" "+N("1")+" "+N("2")+" "+(p.value||1000));
+  else if(t==="pot")lines.push(nm("R")+" "+N("1")+" "+N("W")+" "+Math.max(1,p.value/2)+" ; pot "+p.label);
+  else if(t==="cap"||t==="ecap")lines.push(nm("C")+" "+N(pinsFor(p)[0].name)+" "+N(pinsFor(p)[1].name)+" "+p.value);
+  else if(t==="inductor")lines.push(nm("L")+" "+N("1")+" "+N("2")+" "+p.value);
+  else if(t==="battery"||t==="funcgen")lines.push(nm("V")+" "+N("+")+" "+N("−")+" DC "+p.value);
+  else if(t==="acsource")lines.push(nm("V")+" "+N("+")+" "+N("−")+" AC "+p.value+" SIN(0 "+p.value+" 50)");
+  else if(t==="rail")lines.push(nm("V")+" "+N(pinsFor(p)[0].name)+" 0 DC "+p.value);
+  else if(t==="diode"||t==="schottky"||t==="led"||t==="zener")
+    lines.push(nm("D")+" "+N("A")+" "+N("K")+" "+(t==="led"?"LED":t==="zener"?"ZENER":"DGEN"));
+  else if(t==="transistor")lines.push(nm("Q")+" "+N("C")+" "+N("B")+" "+N("E")+" "+(p.sub==="pnp"?"PNPGEN":"NPNGEN"));
+  else if(t==="mosfet")lines.push(nm("M")+" "+N("D")+" "+N("G")+" "+N("S")+" "+N("S")+" "+(p.sub==="p"?"PMOSGEN":"NMOSGEN"));
+  else if(t==="switch"||t==="pushbutton")lines.push(nm("S")+" "+N("1")+" "+N("2")+" ctrl 0 SW ; "+(p.on?"closed":"open"));
+  else if(t==="fuse")lines.push(nm("R")+" "+N("1")+" "+N("2")+" 0.1 ; fuse "+p.value+"A");
+  else if(t==="lamp"||t==="motor"||t==="buzzer")lines.push(nm("R")+" "+N("+")+" "+N("−")+" "+p.value+" ; "+p.label);
+  else if(t!=="ground")lines.push("* "+p.label+" pins: "+pinsFor(p).map(pin=>pin.name+"="+N(pin.name)).join(" "));
+ });
+ lines.push(".model DGEN D(Is=1e-14 Rs=0.5)",".model LED D(Is=1e-18 Rs=6)",
+  ".model ZENER D(Is=1e-14 Bv=5.1)",".model NPNGEN NPN(Bf=150)",
+  ".model PNPGEN PNP(Bf=150)",".model NMOSGEN NMOS(Vto=2.5)",
+  ".model PMOSGEN PMOS(Vto=-2.5)",".model SW SW(Ron=0.01 Roff=1e9 Vt=2.5)",
+  ".op",".tran 0.1m 100m",".end");
+ return lines.join("\n");
+}
+/* ---------- UI ---------- */
+function hint(s){$("hint").textContent=s}
+function refresh(){if(simOn)simRes=simulate();render()}
+function addPart(item,x,y){
+ const p={id:nextId++,type:item.type,label:item.label,value:item.value,sub:item.sub,
+   color:item.color,x:x||220,y:y||220,rot:0,on:item.type==="switch"?false:false,pos:0.5};
+ parts.push(p);sel=p.id;refresh();showPanel(p);return p;
+}
+function buildDrawer(filter){
+ const box=$("cats");box.innerHTML="";
+ CAT.forEach(c=>{
+  const items=c.items.filter(i=>!filter||i.label.toLowerCase().includes(filter));
+  if(!items.length)return;
+  const d=document.createElement("details");if(filter)d.open=true;
+  const s=document.createElement("summary");s.textContent=c.name+" ("+items.length+")";d.appendChild(s);
+  items.forEach(it=>{const b=document.createElement("button");b.className="item";b.textContent=it.label;
+    b.onclick=()=>{const r=svg.getBoundingClientRect();
+      addPart(it,(r.width/2-view.x)/view.k+(Math.random()*60-30),(r.height/2-view.y)/view.k+(Math.random()*60-30));
+      $("drawer").classList.remove("open");hint(it.label+" added. Drag to move. Tap a pin, then another pin, to wire.");};
+    d.appendChild(b);});
+  box.appendChild(d);});
+}
+$("search").addEventListener("input",e=>buildDrawer(e.target.value.trim().toLowerCase()));
+$("bParts").onclick=()=>{$("drawer").classList.toggle("open");$("panel").classList.remove("open")};
+$("bView").onclick=()=>{mode=mode==="schematic"?"physical":"schematic";
+ $("bView").textContent="View: "+(mode==="schematic"?"Schematic":"Physical");
+ document.body.style.background=mode==="schematic"?"#0a1628":"#1a1a1a";render()};
+$("bSim").onclick=()=>{simOn=!simOn;$("bSim").textContent=simOn?"⏸ Stop":"▶ Test";
+ $("bSim").classList.toggle("on",simOn);
+ if(simOn){capState={};indState={};simRes=simulate();
+   hint("Testing: yellow dashes = current flow, labels = pin voltages. Simplified DC models (SPICE-style MNA) — see Tips.");}
+ render()};
+$("bZoomIn").onclick=()=>{view.k=Math.min(3,view.k*1.25);render()};
+$("bZoomOut").onclick=()=>{view.k=Math.max(0.2,view.k/1.25);render()};
+$("bClear").onclick=()=>{if(confirm("Clear the whole board?")){parts=[];wires=[];sel=null;wireFrom=null;refresh();$("panel").classList.remove("open")}};
+function showPanel(html){const p=$("panel");p.innerHTML=html;p.classList.add("open")}
+function parseVal(s){s=String(s).trim().toLowerCase().replace("ω","").replace("ohm","");
+ const m=s.match(/^([\d.]+)\s*(meg|k|m|u|µ|n|p)?/);if(!m)return NaN;
+ const mult={meg:1e6,k:1e3,m:1e-3,u:1e-6,"µ":1e-6,n:1e-9,p:1e-12}[m[2]]||1;
+ return parseFloat(m[1])*mult}
+function unitFor(p){return{resistor:"Ω",pot:"Ω",thermistor:"Ω",ldr:"Ω",cap:"F",ecap:"F",inductor:"H",
+ battery:"V",acsource:"V",funcgen:"V",rail:"V",led:"V (forward)",diode:"V (forward)",fuse:"A"}[p.type]||""}
+function showPartPanel(p){
+ const cur=simOn&&simRes?Math.abs(simRes.cur[p.id]||0):null;
+ showPanel("<h3>"+p.label+"</h3><div class='row'>"+
+  "<label>Value <input id='pv' value='"+p.value+"'> "+unitFor(p)+"</label>"+
+  "<button id='pSet'>Set</button>"+
+  (["switch","pushbutton","spdt"].includes(p.type)?"<button id='pToggle'>"+(p.on?"Turn OFF":"Turn ON")+"</button>":"")+
+  (p.type==="pot"?"<label>Knob <input id='pPos' type='range' min='0' max='100' value='"+Math.round((p.pos==null?0.5:p.pos)*100)+"'></label>":"")+
+  "<button id='pRot'>⟳ Rotate</button><button id='pDup'>Duplicate</button>"+
+  "<button id='pDel' class='danger'>Delete</button><button id='pClose'>Close</button></div>"+
+  (cur!=null?"<p>Current through it: <b>"+(cur<0.001?(cur*1e6).toFixed(0)+" µA":cur<1?(cur*1000).toFixed(1)+" mA":cur.toFixed(2)+" A")+"</b></p>":"")+
+  "<p style='opacity:.8;font-size:14px'>Type values like 4.7k, 10u, 100n. Tap pins to wire.</p>");
+ $("pSet").onclick=()=>{const v=parseVal($("pv").value);
+   if(!isNaN(v)&&v>0){p.value=v;refresh();showPartPanel(p);hint(p.label+" set to "+v+" "+unitFor(p))}};
+ const tg=$("pToggle");if(tg)tg.onclick=()=>{p.on=!p.on;refresh();showPartPanel(p)};
+ const pp=$("pPos");if(pp)pp.oninput=()=>{p.pos=pp.value/100;refresh()};
+ $("pRot").onclick=()=>{p.rot=((p.rot||0)+90)%360;refresh()};
+ $("pDup").onclick=()=>{addPart({type:p.type,label:p.label,value:p.value,sub:p.sub,color:p.color},p.x+70,p.y+70)};
+ $("pDel").onclick=()=>{parts=parts.filter(q=>q.id!==p.id);
+   wires=wires.filter(w=>w.a.pid!==p.id&&w.b.pid!==p.id);sel=null;
+   $("panel").classList.remove("open");refresh()};
+ $("pClose").onclick=()=>$("panel").classList.remove("open");
+}
+$("bTips").onclick=()=>{if(simOn)simRes=simulate();
+ showPanel("<h3>💡 Circuit check</h3>"+diagnose().map(t=>"<div class='tip "+t.cls+"'>"+t.msg+"</div>").join("")+
+ "<p style='opacity:.8;font-size:14px'>Simulator: SPICE-style modified nodal analysis (DC operating point + transient for scope). Models are simplified teaching models, not full ngspice device models — real parts vary. AC/mains values are shown as DC equivalents; never wire real mains.</p>"+
+ "<div class='row'><button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>")};
+$("bNet").onclick=()=>{showPanel("<h3>SPICE netlist</h3><textarea id='net' style='width:100%;height:38vh;background:#0a1628;color:#a5d6a7;font-family:monospace;font-size:14px;border-radius:10px;padding:10px'>"+
+ spiceNetlist().replace(/</g,"&lt;")+"</textarea><div class='row'><button id='netCopy'>Copy</button>"+
+ "<button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>"+
+ "<p style='opacity:.8;font-size:14px'>Paste into ngspice/LTspice. ICs/modules are listed as comments with pin nodes.</p>");
+ $("netCopy").onclick=()=>{const t=$("net");t.select();
+   if(navigator.clipboard)navigator.clipboard.writeText(t.value);hint("Netlist copied.")};};
+$("bScope").onclick=()=>{
+ if(!parts.length){hint("Build a circuit first, then scope it.");return}
+ capState={};indState={};parts.forEach(p=>delete p._out);
+ SIM_DT=0.0005;const samples=[];let probe=null;
+ for(let step=0;step<400;step++){
+   const r=simulate();
+   if(!probe){let best=0;
+     for(const k in r.pinV){if(Math.abs(r.pinV[k])>best&&!k.endsWith(":GND")){best=Math.abs(r.pinV[k]);probe=k}}
+     probe=probe||Object.keys(r.pinV)[0];}
+   samples.push(r.pinV[probe]||0);
+   (r.elems||[]).forEach(e=>{
+     if(e.kind==="c")capState[e.pid]=(r.V[e.a]||0)-(r.V[e.b]||0);
+     if(e.kind==="l")indState[e.pid]=e._i||0;});
+ }
+ SIM_DT=0;simRes=simulate();render();
+ const p=partById(+probe.split(":")[0]);
+ const mn=Math.min(...samples),mx=Math.max(...samples);
+ showPanel("<h3>📈 Scope — "+(p?p.label:probe)+" pin "+probe.split(":")[1]+"</h3>"+
+  "<canvas id='scope' width='640' height='220' style='width:100%;background:#04140a;border-radius:10px'></canvas>"+
+  "<p>Transient run: 200 ms, 0.5 ms steps. Min "+mn.toFixed(2)+"V · Max "+mx.toFixed(2)+"V. "+
+  (mx-mn<0.05?"Flat line — this node is steady DC (or nothing is charging/oscillating).":"Waveform is moving — charging or oscillating.")+"</p>"+
+  "<div class='row'><button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>");
+ const c=$("scope"),ctx=c.getContext("2d");
+ ctx.strokeStyle="#1b5e20";for(let i=1;i<8;i++){ctx.beginPath();ctx.moveTo(i*80,0);ctx.lineTo(i*80,220);ctx.stroke();
+   ctx.beginPath();ctx.moveTo(0,i*27.5);ctx.lineTo(640,i*27.5);ctx.stroke();}
+ ctx.strokeStyle="#69f0ae";ctx.lineWidth=3;ctx.beginPath();
+ const lo=Math.min(0,mn),hi=Math.max(1,mx);
+ samples.forEach((v,i)=>{const x=i/(samples.length-1)*630+5,y=210-(v-lo)/(hi-lo)*200;
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
+};
+/* save / load / examples */
+function serialize(){return JSON.stringify({parts,wires,nextId})}
+function loadData(s){const d=JSON.parse(s);parts=d.parts||[];wires=d.wires||[];
+ nextId=d.nextId||(Math.max(0,...parts.map(p=>p.id))+1);sel=null;wireFrom=null;refresh()}
+$("bSave").onclick=()=>{const name=prompt("Name this circuit:","My circuit");if(!name)return;
+ const all=JSON.parse(localStorage.getItem("circuitlab")||"{}");all[name]=serialize();
+ localStorage.setItem("circuitlab",JSON.stringify(all));hint("Saved '"+name+"'.")};
+$("bLoad").onclick=()=>{const all=JSON.parse(localStorage.getItem("circuitlab")||"{}");
+ const names=Object.keys(all);
+ showPanel("<h3>Load circuit</h3>"+(names.length?names.map(nm=>
+   "<div class='row' style='margin:6px 0'><button data-load='"+nm.replace(/'/g,"")+"'>"+nm+"</button>"+
+   "<button data-del='"+nm.replace(/'/g,"")+"' class='danger'>Delete</button></div>").join("")
+   :"<p>No saved circuits yet.</p>")+
+  "<div class='row'><button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>");
+ document.querySelectorAll("[data-load]").forEach(b=>b.onclick=()=>{
+   loadData(all[b.dataset.load]);$("panel").classList.remove("open");hint("Loaded '"+b.dataset.load+"'.")});
+ document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{
+   delete all[b.dataset.del];localStorage.setItem("circuitlab",JSON.stringify(all));$("bLoad").onclick()});};
+function findItem(label){for(const c of CAT)for(const i of c.items)if(i.label===label)return i;return null}
+function place(label,x,y,rot){const it=findItem(label);const p=addPart(it,x,y);if(rot)p.rot=rot;return p}
+function wire(a,pa,b,pb,color){wires.push({id:nextId++,a:{pid:a.id,pin:pa},b:{pid:b.id,pin:pb},color:color||"#e53935"})}
+const EXAMPLES={
+ "LED + resistor (start here)":()=>{parts=[];wires=[];
+   const bat=place("Battery 9V",140,240),r=place("Resistor 470Ω",340,150),
+     led=place("LED Red 5mm",540,150),gnd=place("Ground (GND)",140,420);
+   wire(bat,"+",r,"1");wire(r,"2",led,"A","#fdd835");wire(led,"K",bat,"−","#212121");
+   wire(bat,"−",gnd,"GND","#212121");},
+ "Voltage divider":()=>{parts=[];wires=[];
+   const bat=place("Battery 9V",140,240),r1=place("Resistor 10kΩ",340,150),
+     r2=place("Resistor 10kΩ",540,150),gnd=place("Ground (GND)",540,340),tp=place("Test point / probe",460,300);
+   wire(bat,"+",r1,"1");wire(r1,"2",r2,"1","#fdd835");wire(r2,"2",gnd,"GND","#212121");
+   wire(bat,"−",gnd,"GND","#212121");wire(r1,"2",tp,"T","#43a047");},
+ "Transistor switch (LED)":()=>{parts=[];wires=[];
+   const bat=place("Battery 9V",120,260),sw=place("Switch SPST on/off",300,120),
+     rb=place("Resistor 10kΩ",480,120),q=place("Transistor 2N2222 NPN",620,260),
+     rl=place("Resistor 470Ω",380,380),led=place("LED Green 5mm",560,380),gnd=place("Ground (GND)",120,460);
+   wire(bat,"+",sw,"1");wire(sw,"2",rb,"1","#fdd835");wire(rb,"2",q,"B","#fdd835");
+   wire(bat,"+",rl,"1");wire(rl,"2",led,"A","#43a047");wire(led,"K",q,"C","#43a047");
+   wire(q,"E",gnd,"GND","#212121");wire(bat,"−",gnd,"GND","#212121");},
+ "555 blinker":()=>{parts=[];wires=[];
+   const bat=place("Battery 9V",110,280),ic=place("IC NE555 timer",420,280),
+     ra=place("Resistor 10kΩ",250,120),rb=place("Resistor 47kΩ",420,120),
+     cap=place("Electrolytic cap 10µF",620,420),rl=place("Resistor 470Ω",640,180),
+     led=place("LED Red 5mm",760,300),gnd=place("Ground (GND)",110,480);
+   wire(bat,"+",ic,"VCC");wire(bat,"+",ic,"RESET");wire(ic,"GND",gnd,"GND","#212121");
+   wire(bat,"−",gnd,"GND","#212121");wire(bat,"+",ra,"1");wire(ra,"2",rb,"1","#fdd835");
+   wire(rb,"2",ic,"THRES","#fdd835");wire(rb,"2",ic,"TRIG","#fdd835");
+   wire(ic,"DIS",ra,"2","#1e88e5");wire(ic,"THRES",cap,"+","#fb8c00");
+   wire(cap,"−",gnd,"GND","#212121");wire(ic,"OUT",rl,"1","#43a047");
+   wire(rl,"2",led,"A","#43a047");wire(led,"K",gnd,"GND","#212121");},
+ "RC charge (scope it)":()=>{parts=[];wires=[];
+   const bat=place("Battery 5V",130,260),r=place("Resistor 10kΩ",340,150),
+     cap=place("Electrolytic cap 100µF",560,260),gnd=place("Ground (GND)",130,450);
+   wire(bat,"+",r,"1");wire(r,"2",cap,"+","#fdd835");wire(cap,"−",gnd,"GND","#212121");
+   wire(bat,"−",gnd,"GND","#212121");}
+};
+$("bEx").onclick=()=>{showPanel("<h3>Example circuits</h3>"+
+ Object.keys(EXAMPLES).map(nm=>"<div class='row' style='margin:6px 0'><button data-ex='"+nm+"'>"+nm+"</button></div>").join("")+
+ "<div class='row'><button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>");
+ document.querySelectorAll("[data-ex]").forEach(b=>b.onclick=()=>{
+   EXAMPLES[b.dataset.ex]();sel=null;$("panel").classList.remove("open");
+   if(!simOn)$("bSim").onclick();else refresh();
+   hint(b.dataset.ex+" loaded and testing. Try 📈 Scope and 💡 Tips.");});};
+/* ---------- pointer interaction ---------- */
+const pointers=new Map();let drag=null,pinch=null,moved=false;
+function toWorld(e){const r=svg.getBoundingClientRect();
+ return{x:(e.clientX-r.left-view.x)/view.k,y:(e.clientY-r.top-view.y)/view.k}}
+svg.addEventListener("pointerdown",e=>{
+ svg.setPointerCapture(e.pointerId);
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=false;
+ if(pointers.size===2){const pts=[...pointers.values()];
+   pinch={d:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),k:view.k,
+     cx:(pts[0].x+pts[1].x)/2,cy:(pts[0].y+pts[1].y)/2,vx:view.x,vy:view.y};drag=null;return}
+ const pinEl=e.target.closest(".pin");
+ if(pinEl){const pid=+pinEl.dataset.pid,pin=pinEl.dataset.pin;
+   if(!wireFrom){wireFrom={pid,pin};hint("Wire started at "+pin+". Now tap the pin it should connect to.");}
+   else if(wireFrom.pid===pid&&wireFrom.pin===pin){wireFrom=null;hint("Wire cancelled.");}
+   else{wires.push({id:nextId++,a:wireFrom,b:{pid,pin},color:$("wireColor").value});
+     wireFrom=null;hint("Wired! Tap another pin to keep wiring, or ▶ Test.");}
+   refresh();return}
+ const partEl=e.target.closest("[data-part]");
+ const w=toWorld(e);
+ if(partEl){const p=partById(+partEl.dataset.part);sel=p.id;
+   drag={type:"part",p,dx:w.x-p.x,dy:w.y-p.y};render();}
+ else{drag={type:"pan",sx:e.clientX,sy:e.clientY,vx:view.x,vy:view.y};}
+});
+svg.addEventListener("pointermove",e=>{
+ if(!pointers.has(e.pointerId))return;
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pinch&&pointers.size===2){const pts=[...pointers.values()];
+   const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+   view.k=Math.max(0.2,Math.min(3,pinch.k*d/Math.max(pinch.d,1)));
+   view.x=pinch.vx+((pts[0].x+pts[1].x)/2-pinch.cx);
+   view.y=pinch.vy+((pts[0].y+pts[1].y)/2-pinch.cy);moved=true;render();return}
+ if(!drag)return;
+ if(drag.type==="part"){const w=toWorld(e);
+   if(Math.abs(w.x-drag.dx-drag.p.x)+Math.abs(w.y-drag.dy-drag.p.y)>2)moved=true;
+   drag.p.x=Math.round((w.x-drag.dx)/10)*10;drag.p.y=Math.round((w.y-drag.dy)/10)*10;render();}
+ else{view.x=drag.vx+(e.clientX-drag.sx);view.y=drag.vy+(e.clientY-drag.sy);
+   if(Math.abs(e.clientX-drag.sx)+Math.abs(e.clientY-drag.sy)>4)moved=true;render();}
+});
+function endPointer(e){
+ pointers.delete(e.pointerId);if(pointers.size<2)pinch=null;
+ if(drag&&drag.type==="part"&&!moved){showPartPanel(drag.p)}
+ else if(drag&&drag.type==="pan"&&!moved){sel=null;$("panel").classList.remove("open");render()}
+ if(drag&&drag.type==="part"&&moved)refresh();
+ drag=null;
+}
+svg.addEventListener("pointerup",endPointer);
+svg.addEventListener("pointercancel",endPointer);
+svg.addEventListener("dblclick",e=>{const wEl=e.target.closest("[data-wire]");
+ if(wEl){wires=wires.filter(w=>w.id!=wEl.dataset.wire);refresh();hint("Wire removed.")}});
+/* init */
+buildDrawer("");
+EXAMPLES["LED + resistor (start here)"]();sel=null;
+hint(PART_COUNT+" parts in ➕ Parts. Example loaded — press ▶ Test, 📈 Scope, or 💡 Tips.");
+render();
+</script>
+</body></html>

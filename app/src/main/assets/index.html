@@ -5,9 +5,18 @@
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,Roboto,sans-serif;background:#0a1628;color:#e3f2fd}
-#bar{position:fixed;top:0;left:0;right:0;z-index:20;background:#0d2138;display:flex;gap:6px;padding:14px 8px 10px;overflow-x:auto;overflow-y:hidden;align-items:center;border-bottom:2px solid #1565c0;scrollbar-width:none}
-#bar::-webkit-scrollbar{display:none}
-#bar button,#bar select{background:#1565c0;color:#fff;border:0;border-radius:10px;padding:12px 14px;font-size:16px;font-weight:600;white-space:nowrap;flex:0 0 auto}
+#bar{position:fixed;top:0;left:0;right:0;z-index:20;background:#0d2138;display:flex;gap:6px;padding:14px 8px 10px;align-items:center;border-bottom:2px solid #1565c0}
+#bar>button,.menuWrap{flex:1 1 0;min-width:0}
+#bar button{background:#1565c0;color:#fff;border:0;border-radius:10px;padding:14px 6px;font-size:16px;font-weight:700;white-space:nowrap;width:100%}
+.menuWrap{position:relative}
+.menu{display:none;position:absolute;top:calc(100% + 8px);left:0;min-width:min(78vw,300px);background:#0d2138;border:2px solid #1565c0;border-radius:14px;padding:8px;z-index:40;box-shadow:0 12px 30px rgba(0,0,0,.55)}
+.menu.open{display:block}
+.menu button{display:block;text-align:left;background:#102a47;margin:4px 0;padding:16px 14px;font-size:17px}
+.menu label{display:block;padding:10px 6px;font-size:16px;font-weight:600}
+.menu select{width:100%;margin-top:6px;padding:14px;font-size:16px;border-radius:10px;border:1px solid #1565c0;background:#0a1628;color:#fff}
+.pinLabel{paint-order:stroke;stroke:#0a1628;stroke-width:4px;stroke-linejoin:round}
+#panel button.big{flex:1 1 30%;padding:18px 10px;font-size:18px}
+#panel button.ok{background:#2e7d32}
 #bar button.on{background:#2e7d32}
 #bar button:active{filter:brightness(1.3)}
 #cv{position:fixed;inset:0;top:72px;bottom:0}
@@ -38,28 +47,47 @@ text{user-select:none;pointer-events:none}
 </style></head><body>
 <div id="bar">
 <button id="bParts">➕ Parts</button>
-<button id="bSim">▶ Test</button>
+<div class="menuWrap"><button class="menuBtn" data-menu="fileMenu">File ▾</button>
+<div id="fileMenu" class="menu">
+<button id="bNew">🆕 New circuit</button>
+<button id="bLoad">📂 Open…</button>
+<button id="bSave">💾 Save</button>
+<button id="bSaveAs">💾 Save As…</button>
+<button id="bEx">📚 Examples</button>
+<button id="bExit">🚪 Exit app</button>
+</div></div>
+<div class="menuWrap"><button class="menuBtn" data-menu="fnMenu">Functions ▾</button>
+<div id="fnMenu" class="menu">
+<button id="bSim">▶ Test simulation</button>
 <button id="bView">View: Schematic</button>
-<button id="bTips">💡 Tips</button>
-<button id="bEx">Examples</button>
-<button id="bSave">Save</button>
-<button id="bLoad">Load</button>
-<select id="wireColor" title="Wire colour">
+<button id="bTips">💡 Tips / Diagnostics</button>
+<button id="bScope">📈 Oscilloscope</button>
+<button id="bZoomIn">＋ Zoom in</button>
+<button id="bZoomOut">－ Zoom out</button>
+<button id="bSnapMenu">Snap to grid: On</button>
+<button id="bRouteMenu">New wire route: Right-angle</button>
+<label>Wire colour<select id="wireColor" title="Wire colour">
 <option value="#e53935">Red wire</option><option value="#212121">Black wire</option>
 <option value="#fdd835">Yellow wire</option><option value="#43a047">Green wire</option>
 <option value="#1e88e5">Blue wire</option><option value="#fb8c00">Orange wire</option>
-<option value="#ffffff">White wire</option></select>
-<button id="bZoomOut">－</button><button id="bZoomIn">＋</button>
-<button id="bScope">📈 Scope</button><button id="bNet">SPICE</button><button id="bClear">Clear</button>
+<option value="#ffffff">White wire</option></select></label>
+</div></div>
+<div class="menuWrap"><button class="menuBtn" data-menu="spiceMenu">SPICE ▾</button>
+<div id="spiceMenu" class="menu">
+<button id="bNet">Show netlist</button>
+<button id="bNetCopyMenu">Copy netlist</button>
+<button id="bNetShare">Export / share netlist</button>
+<button id="bSimSettings">Simulation settings</button>
+</div></div>
 </div>
 <div id="drawer"><input id="search" placeholder="Search parts… (e.g. 555, LED, 10k)"><div id="cats"></div>
-<p style="font-size:14px;opacity:.8">Tap a part to drop it on the board. Drag parts to move. Tap a pin, then tap another pin to wire them. Tap a wire for colour/bend/route controls; double-tap a wire to add a bend, drag yellow dots to route it. Drag empty space to pan, pinch to zoom.</p></div>
+<p style="font-size:14px;opacity:.8">Tap a part to drop it on the board. Drag parts to move. Tap a pin, tap another pin, then tap OK Connect to confirm the wire (Cancel/Delete in the same box). Every pin is labelled. Tap a wire for colour/bend/route controls; double-tap a wire to add a bend, drag yellow dots to route it. Drag empty space to pan, pinch to zoom.</p></div>
 <div id="cv"><svg id="svg"><defs>
 <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
 <path d="M20 0H0V20" fill="none" stroke="#14365c" stroke-width="1"/></pattern>
 </defs><g id="world"><rect id="bg" x="-4000" y="-4000" width="8000" height="8000" fill="url(#grid)"/>
 <g id="wires"></g><g id="parts"></g><g id="pins"></g></g></svg></div>
-<div id="hint">Tap ➕ Parts to add components. Tap a pin, then another pin, to connect a wire.</div>
+<div id="hint">Tap ➕ Parts to add components. Tap a pin, tap another pin, then OK Connect.</div>
 <div id="panel"></div>
 <script>
 "use strict";
@@ -67,7 +95,7 @@ const $=id=>document.getElementById(id);
 const svg=$("svg"),world=$("world"),gW=$("wires"),gP=$("parts"),gPin=$("pins");
 let view={x:60,y:60,k:1},mode="schematic",simOn=false,simRes=null;
 let parts=[],wires=[],nextId=1,sel=null,wireFrom=null;
-let selWire=null,selBend=-1,snapOn=true,lastWireTap=null;
+let selWire=null,selBend=-1,snapOn=true,lastWireTap=null,pendingWire=null,defaultRoute="ortho";
 let SIM_DT=0,capState={},indState={};
 /* ---------- catalog ---------- */
 const E12=[1,1.2,1.5,1.8,2.2,2.7,3.3,3.9,4.7,5.6,6.8,8.2];
@@ -183,6 +211,91 @@ cat("Fuses, crystals & misc",[0.1,0.5,1,2,3,5,10].map(v=>({label:"Fuse "+v+"A",t
  {label:"Varistor MOV",type:"thermistor",sub:"ptc",value:100000},{label:"Polyfuse resettable",type:"fuse",value:1}]));
 const PART_COUNT=CAT.reduce((a,c)=>a+c.items.length,0);
 /* ---------- part geometry ---------- */
+const IC_PINS={
+ LM386:["VCC","IN+","IN−","GND","OUT","GAIN","BYPASS","NC"],
+ ULN2003:["VCC","IN1","IN2","GND","OUT1","OUT2","OUT3","OUT4"],
+ L293D:["VCC","EN1","IN1","GND","IN2","OUT1","OUT2","VS"],
+ CD4017:["VCC","CLK","RST","GND","Q0","Q1","Q2","CO"],
+ CD4060:["VCC","CLK","RST","GND","Q4","Q5","Q6","Q7"],
+ MAX7219:["VCC","DIN","CLK","GND","CS","SEGA","SEGB","DIG0"],
+ PCF8574:["VCC","SDA","SCL","GND","P0","P1","P2","INT"],
+ DS3231:["VCC","SDA","SCL","GND","SQW","32K","BAT","NC"],
+ MPU6050:["VCC","SDA","SCL","GND","INT","AD0","XDA","XCL"],
+ DS18B20:["VCC","DATA","GND"],DHT11:["VCC","DATA","GND"],
+ "HC-SR04":["VCC","TRIG","ECHO","GND"],PIR:["VCC","OUT","GND"],
+ A3144:["VCC","OUT","GND"],TSOP:["VCC","OUT","GND"],MIC:["VCC","OUT","GND"],
+ SERVO:["VCC","SIG","GND"],LCD16x2:["VCC","SDA","SCL","GND","RS","E","D4","D5"],
+ OLED:["VCC","SDA","SCL","GND"],
+ "74HC74":["VCC","CLK","D","GND","Q","Q̅","PRE","CLR"],
+ "74HC595":["VCC","SER","SRCLK","GND","RCLK","OE","QA","QH"],
+ "74HC165":["VCC","SER","CLK","GND","LOAD","QH","QA","NC"],
+ "74HC138":["VCC","A","B","GND","C","Y0","Y1","EN"],
+ "74HC139":["VCC","A","B","GND","EN","Y0","Y1","Y2"],
+ "74HC151":["VCC","A","B","GND","C","D0","Y","W"],
+ "74HC153":["VCC","A","B","GND","1C0","1Y","2C0","2Y"],
+ "74HC157":["VCC","SEL","1A","GND","1B","1Y","2A","2Y"],
+ "74HC161":["VCC","CLK","CLR","GND","LOAD","QA","QB","RCO"],
+ "74HC193":["VCC","UP","DOWN","GND","CLR","QA","QB","LOAD"],
+ "74HC245":["VCC","DIR","OE","GND","A1","B1","A2","B2"],
+ "74HC393":["VCC","CLKA","CLRA","GND","QA","QB","CLKB","QC"],
+ "74HC4066":["VCC","IN1","OUT1","GND","CTRL1","IN2","OUT2","CTRL2"]};
+function pinLabel(p,pin){
+ const n=pin.name;
+ if(p.type==="ic555"&&n==="DIS")return "DISCH";
+ if(p.type==="opamp")return {"−IN":"IN−","+IN":"IN+","+V":"V+"}[n]||n;
+ if(p.type==="regulator"&&/LM317/.test(p.label||"")&&n==="GND")return "ADJ";
+ if(p.type==="led"||p.type==="diode"||p.type==="zener"||p.type==="schottky")
+   return n==="A"?"A (+)":"K (−)";
+ if(p.type==="pot")return n==="W"?"WIPER":n;
+ if(p.type==="mcu"){
+   const maps={ESP32:{VCC:"3V3",D2:"D13",D3:"D12",D4:"D14",D5:"D27",A0:"A0",A1:"A1",TX:"TX0",RX:"RX0",RST:"EN",VIN:"VIN"},
+     ESP8266:{VCC:"3V3",D2:"D1",D3:"D2",D4:"D5",D5:"D6",A0:"A0",A1:"D7",TX:"TX",RX:"RX",RST:"RST",VIN:"VIN"},
+     Pico:{VCC:"3V3",D2:"GP2",D3:"GP3",D4:"GP4",D5:"GP5",A0:"GP26",A1:"GP27",TX:"TX",RX:"RX",RST:"RUN",VIN:"VSYS"},
+     STM32:{VCC:"3V3",D2:"PA0",D3:"PA1",D4:"PA2",D5:"PA3",A0:"PB0",A1:"PB1",TX:"TX",RX:"RX",RST:"NRST",VIN:"5V"},
+     ATmega328:{VCC:"VCC",D2:"PD2",D3:"PD3",D4:"PD4",D5:"PD5",A0:"PC0",A1:"PC1",TX:"TXD",RX:"RXD",RST:"RESET",VIN:"AVCC"},
+     ATtiny85:{VCC:"VCC",D2:"PB2",D3:"PB3",D4:"PB4",D5:"PB0",A0:"PB5",A1:"PB1",TX:"PB1",RX:"PB2",RST:"RESET",VIN:"VCC"}};
+   return (maps[p.sub]||{})[n]||n;}
+ if(/^NC/.test(n))return "NC";
+ return n;
+}
+function pinInfo(p,pin){
+ const n=pin.name,t=p.type;
+ const info={
+  "+":"positive terminal","−":"negative terminal / return","GND":"ground (0V reference)",
+  VCC:"positive supply power","V+":"positive supply power","V−":"negative supply / ground",
+  "3V3":"3.3V power","5V":"5V power","VIN":"input power (unregulated)","VS":"motor supply power",
+  A:"anode — current flows in here (long leg on LED)","K":"cathode — current flows out (stripe / short leg)",
+  B:"base — small control current turns transistor on","C":"collector — main current in (NPN)",
+  E:"emitter — main current out (NPN)","G":"gate — voltage here switches MOSFET on/off",
+  D:"drain — main current in (N-channel)","S":"source — main current out (N-channel)",
+  IN:"input","OUT":"output","IN+":"non-inverting input (+)","IN−":"inverting input (−)",
+  "+IN":"non-inverting input (+)","−IN":"inverting input (−)",
+  TRIG:"trigger input (starts timing)","THRES":"threshold input (stops timing)",
+  RESET:"reset (low = output off)","CTRL":"control voltage","DIS":"discharge (drains timing cap)",
+  COM:"common contact","NO":"normally open contact (closes when relay on)",
+  NC:"normally closed contact (opens when relay on) / no-connect on ICs",
+  "COIL+":"relay coil +","COIL−":"relay coil −",
+  P1:"primary winding in","P2":"primary winding return","S1":"secondary winding out",
+  S2:"secondary winding return","CT":"centre tap (middle of secondary)",
+  "PV+":"solar panel + in","PV−":"solar panel − in","BAT+":"battery + (through fuse)",
+  "BAT−":"battery −","LOAD+":"load + out","LOAD−":"load − out",
+  W:"wiper (moving contact — the adjustable output)","1":"lead 1","2":"lead 2",
+  T:"terminal / test point",DATA:"data signal (to MCU pin)","SDA":"I2C data","SCL":"I2C clock",
+  CLK:"clock input","RST":"reset","SIG":"control signal","ECHO":"echo pulse out",
+  INT:"interrupt out","EN":"enable","OE":"output enable","SER":"serial data in",
+  TX:"serial transmit out","RX":"serial receive in","A0":"analog input 0","A1":"analog input 1",
+  D2:"digital pin 2",D3:"digital pin 3",D4:"digital pin 4",D5:"digital pin 5"};
+ if(t==="regulator"&&n==="GND"&&/LM317/.test(p.label||""))return "adjust pin (sets output voltage with resistors)";
+ if(t==="ecap")return n==="+"?"positive leg (longer)":"negative leg (stripe side)";
+ if(t==="sevenseg")return n==="COM"?"common terminal":"segment "+n+" (lights that bar)";
+ if(t==="spdt")return n==="COM"?"common (moving contact)":"throw "+n;
+ if(t==="logic")return n==="Y"?"gate output":(n==="A"||n==="B")?"gate input "+n:(info[n]||"logic pin");
+ if(/^Q/.test(n))return "output "+n;
+ if(/^IN\d/.test(n))return "input "+n.slice(2);
+ if(/^OUT\d/.test(n))return "output "+n.slice(3);
+ if(/^P\d/.test(n)&&t==="ic")return "I/O pin "+n;
+ return info[n]||"pin "+n;
+}
 function pinsFor(p){
  const t=p.type;
  const two=(a,b,d)=>[{name:a,dx:-d,dy:0},{name:b,dx:d,dy:0}];
@@ -212,7 +325,8 @@ function pinsFor(p){
   case "opamp":return dipPins(["OUT","−IN","+IN","V−","NC","NC2","+V","NC3"]);
   case "logic":return p.sub==="not"?dipPins(["A","Y","NC","GND","NC2","NC3","NC4","VCC"]):dipPins(["A","B","Y","GND","NC","NC2","NC3","VCC"]);
   case "mcu":return dipPins(["VCC","GND","D2","D3","D4","D5","A0","A1","TX","RX","RST","5V","3V3","VIN"]);
-  default:return dipPins(["1","2","3","4","5","6","7","8"]);
+  case "ic":return dipPins(IC_PINS[p.sub]||["VCC","IN1","IN2","GND","OUT1","OUT2","OUT3","NC"]);
+  default:return dipPins(["VCC","IN1","IN2","GND","OUT1","OUT2","OUT3","NC"]);
  }
 }
 function dipPins(names){const n=names.length,half=Math.ceil(n/2),out=[];
@@ -319,7 +433,7 @@ function drawPart(g,p){
    txt(g,0,-6,"charge ctrl",12,ACC);txt(g,0,14,(p.value||29.2)+"V",12,"#69f0ae");
    txt(g,0,32,"☀→🔋",14);
    pinsFor(p).forEach(pin=>{line(g,pin.dx,pin.dy,pin.dx>0?52:-52,pin.dy);
-     txt(g,pin.dx>0?46:-46,pin.dy+4,pin.name,10,"#81d4fa",pin.dx>0?"end":"start");});
+     txt(g,pin.dx>0?46:-46,pin.dy+4,pinLabel(p,pin),10,"#81d4fa",pin.dx>0?"end":"start");});
  }else if(t==="battery"||t==="acsource"||t==="funcgen"){
    line(g,0,-45,0,-14);line(g,0,14,0,45);
    if(t==="battery"){if(phys){el("rect",{x:-13,y:-26,width:26,height:52,rx:5,fill:"#37474f",stroke:"#90a4ae"},g);
@@ -371,7 +485,7 @@ function drawPart(g,p){
    txt(g,0,4,name,13,"#fff");
    if(t==="regulator")txt(g,0,20,p.value+"V out",11,ACC);
    pins.forEach(pin=>{line(g,pin.dx,pin.dy,pin.dx>0?w/2:-w/2,pin.dy);
-     if(!phys)txt(g,pin.dx>0?w/2-4:-w/2+4,pin.dy+4,pin.name,10,"#81d4fa",pin.dx>0?"end":"start");});
+     txt(g,pin.dx>0?w/2-4:-w/2+4,pin.dy+4,pinLabel(p,pin),10,"#81d4fa",pin.dx>0?"end":"start");});
  }
  const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal|Solar panel|Buck converter) /,"");
  txt(g,0,(t==="battery"||t==="ground"||t==="solar")?62:t==="mppt"?76:52,lbl,12,"#b3e5fc");
@@ -450,6 +564,44 @@ function showWirePanel(w){
    $("panel").classList.remove("open");refresh();hint("Wire deleted.")};
  $("wClose").onclick=()=>{$("panel").classList.remove("open")};
 }
+function shortName(p){return (p.label||"part").replace(/^IC /,"").split(" (")[0]}
+function pinDisplay(end){const p=partById(end.pid);if(!p)return "?";
+ const pin=pinsFor(p).find(q=>q.name===end.pin)||{name:end.pin};
+ return shortName(p)+" "+pinLabel(p,pin)}
+function existingWireBetween(a,b){return wires.find(w=>
+ (w.a.pid===a.pid&&w.a.pin===a.pin&&w.b.pid===b.pid&&w.b.pin===b.pin)||
+ (w.a.pid===b.pid&&w.a.pin===b.pin&&w.b.pid===a.pid&&w.b.pin===a.pin))}
+function showWireConfirm(){
+ if(!pendingWire)return;
+ const ex=existingWireBetween(pendingWire.a,pendingWire.b);
+ showPanel("<h3>"+(ex?"Already connected":"Connect this wire?")+"</h3>"+
+  "<p style='font-size:19px'><b>"+pinDisplay(pendingWire.a)+"</b> &rarr; <b>"+pinDisplay(pendingWire.b)+"</b></p>"+
+  "<p style='opacity:.85'>"+(ex?"A wire already joins these pins. Delete removes it. Cancel keeps it.":
+   "Dashed line is only a preview — nothing is connected until you tap OK Connect.")+"</p>"+
+  "<div class='row'>"+
+  (ex?"":"<button id='wOk' class='big ok'>✔ OK Connect</button>")+
+  "<button id='wCancelPending' class='big'>✖ Cancel</button>"+
+  "<button id='wDeletePending' class='big danger'>🗑 Delete</button></div>");
+ const ok=$("wOk");if(ok)ok.onclick=confirmPendingWire;
+ $("wCancelPending").onclick=cancelPendingWire;
+ $("wDeletePending").onclick=deletePendingWire;
+}
+function confirmPendingWire(){
+ if(!pendingWire)return false;
+ if(existingWireBetween(pendingWire.a,pendingWire.b)){cancelPendingWire();return false}
+ wires.push(normWire({id:nextId++,a:pendingWire.a,b:pendingWire.b,
+   color:$("wireColor").value,bends:[],route:defaultRoute}));
+ pendingWire=null;wireFrom=null;$("panel").classList.remove("open");
+ hint("Connected! Tap another pin to wire more, or Functions ▾ ▶ Test.");refresh();return true;
+}
+function cancelPendingWire(){pendingWire=null;wireFrom=null;
+ $("panel").classList.remove("open");hint("Wire cancelled — nothing connected.");refresh()}
+function deletePendingWire(){
+ if(pendingWire){const ex=existingWireBetween(pendingWire.a,pendingWire.b);
+   if(ex)wires=wires.filter(w=>w.id!==ex.id);}
+ pendingWire=null;wireFrom=null;$("panel").classList.remove("open");
+ hint("Deleted.");refresh();
+}
 function render(){
  world.setAttribute("transform","translate("+view.x+","+view.y+") scale("+view.k+")");
  gW.innerHTML="";gP.innerHTML="";gPin.innerHTML="";
@@ -480,20 +632,37 @@ function render(){
  });
  parts.forEach(p=>{const g=el("g",{transform:"translate("+p.x+","+p.y+") rotate("+(p.rot||0)+")"},gP);
    g.dataset.part=p.id;drawPart(g,p);});
+ if(pendingWire){const pa=partById(pendingWire.a.pid),pb=partById(pendingWire.b.pid);
+   if(pa&&pb){const A=pinPos(pa,pinsFor(pa).find(q=>q.name===pendingWire.a.pin)||{dx:0,dy:0});
+     const B=pinPos(pb,pinsFor(pb).find(q=>q.name===pendingWire.b.pin)||{dx:0,dy:0});
+     const d=wirePathD({bends:[],route:defaultRoute},A,B);
+     el("path",{d,fill:"none",stroke:"#ffd54f","stroke-width":7,"stroke-linejoin":"round",opacity:0.4},gW);
+     const pv=el("path",{d,fill:"none",stroke:"#ffee58","stroke-width":4,
+       "stroke-dasharray":"10 8","stroke-linejoin":"round"},gW);
+     pv.innerHTML='<animate attributeName="stroke-dashoffset" from="18" to="0" dur="0.7s" repeatCount="indefinite"/>';
+     txt(gW,(A.x+B.x)/2,(A.y+B.y)/2-14,"PREVIEW — tap OK Connect",14,"#ffee58");}}
  parts.forEach(p=>{pinsFor(p).forEach(pin=>{const pos=pinPos(p,pin);
-   const c=el("circle",{cx:pos.x,cy:pos.y,r:11,fill:"rgba(41,182,246,0.18)",stroke:"#29b6f6","stroke-width":1.5,class:"pin"},gPin);
+   const isStart=wireFrom&&wireFrom.pid===p.id&&wireFrom.pin===pin.name;
+   const isPend=pendingWire&&((pendingWire.a.pid===p.id&&pendingWire.a.pin===pin.name)||
+     (pendingWire.b.pid===p.id&&pendingWire.b.pin===pin.name));
+   const c=el("circle",{cx:pos.x,cy:pos.y,r:isStart||isPend?15:11,
+     fill:isStart||isPend?"rgba(255,213,79,0.45)":"rgba(41,182,246,0.18)",
+     stroke:isStart||isPend?"#ffd54f":"#29b6f6","stroke-width":isStart||isPend?3.5:1.5,class:"pin"},gPin);
    c.dataset.pid=p.id;c.dataset.pin=pin.name;
+   const vx=pos.x-p.x,vy=pos.y-p.y,vl=Math.hypot(vx,vy)||1;
+   const lx=pos.x+vx/vl*20,ly=pos.y+vy/vl*20+4;
+   const lt=txt(gPin,lx,ly,pinLabel(p,pin),12,isStart||isPend?"#ffd54f":"#b3e5fc");
+   lt.setAttribute("class","pinLabel");
+   if(isStart&&!pendingWire){const st=txt(gPin,pos.x,pos.y-30,"START: "+pinDisplay(wireFrom),13,"#ffd54f");
+     st.setAttribute("class","pinLabel");}
    if(simOn&&simRes&&simRes.pinV[p.id+":"+pin.name]!=null)
-     txt(gPin,pos.x,pos.y-15,simRes.pinV[p.id+":"+pin.name].toFixed(1)+"V",11,"#ffee58");
+     txt(gPin,pos.x,pos.y-34,simRes.pinV[p.id+":"+pin.name].toFixed(1)+"V",11,"#ffee58");
  });});
  wires.forEach(w=>{(w.bends||[]).forEach((bd,i)=>{
    const c=el("circle",{cx:bd.x,cy:bd.y,r:selWire===w.id?13:8,
      fill:selWire===w.id&&selBend===i?"#ffd54f":"#0d2138",
      stroke:"#ffd54f","stroke-width":2.5,class:"bend"},gPin);
    c.dataset.bend=w.id+":"+i;});});
- if(wireFrom){const p=partById(wireFrom.pid);
-   if(p){const pos=pinPos(p,pinsFor(p).find(q=>q.name===wireFrom.pin));
-     el("circle",{cx:pos.x,cy:pos.y,r:16,fill:"none",stroke:"#ffd54f","stroke-width":3},gPin);}}
 }
 /* ---------- simulation (DC, simplified models) ---------- */
 function simulate(){
@@ -725,7 +894,7 @@ function diagnose(){
  const wired=new Set();wires.forEach(w=>{wired.add(w.a.pid+":"+w.a.pin);wired.add(w.b.pid+":"+w.b.pin)});
  parts.forEach(p=>{
    const pins=pinsFor(p),conn=pins.filter(pin=>wired.has(p.id+":"+pin.name));
-   if(conn.length===0)T("bad","<b>"+p.label+" is not connected at all.</b> Fix: tap one of its pins, then tap the pin it should join.");
+   if(conn.length===0)T("bad","<b>"+p.label+" is not connected at all.</b> Fix: tap one of its pins, tap the pin it should join, then OK Connect.");
    else if(conn.length===1&&!["ground","rail","terminal"].includes(p.type))
      T("","<b>"+p.label+" has only one wire.</b> Current needs a complete loop in and out. Fix: wire its other pin too.");
  });
@@ -854,7 +1023,7 @@ function addPart(item,x,y){
  const p={id:nextId++,type:item.type,label:item.label,value:item.value,value2:item.value2,sub:item.sub,
    color:item.color,x:x||220,y:y||220,rot:0,on:item.type==="switch"?false:false,pos:0.5,failed:null};
  normPart(p);
- parts.push(p);sel=p.id;refresh();showPanel(p);return p;
+ parts.push(p);sel=p.id;refresh();showPartPanel(p);return p;
 }
 function buildDrawer(filter){
  const box=$("cats");box.innerHTML="";
@@ -866,23 +1035,49 @@ function buildDrawer(filter){
   items.forEach(it=>{const b=document.createElement("button");b.className="item";b.textContent=it.label;
     b.onclick=()=>{const r=svg.getBoundingClientRect();
       addPart(it,(r.width/2-view.x)/view.k+(Math.random()*60-30),(r.height/2-view.y)/view.k+(Math.random()*60-30));
-      $("drawer").classList.remove("open");hint(it.label+" added. Drag to move. Tap a pin, then another pin, to wire.");};
+      $("drawer").classList.remove("open");hint(it.label+" added. Drag to move. Tap a pin, tap another, then OK Connect.");};
     d.appendChild(b);});
   box.appendChild(d);});
 }
 $("search").addEventListener("input",e=>buildDrawer(e.target.value.trim().toLowerCase()));
-$("bParts").onclick=()=>{$("drawer").classList.toggle("open");$("panel").classList.remove("open")};
+function closeMenus(){document.querySelectorAll(".menu.open").forEach(m=>m.classList.remove("open"))}
+document.querySelectorAll(".menuBtn").forEach(b=>b.onclick=e=>{e.stopPropagation();
+ const m=$(b.dataset.menu),was=m.classList.contains("open");closeMenus();
+ if(!was)m.classList.add("open")});
+document.querySelectorAll(".menu button").forEach(b=>b.addEventListener("click",closeMenus));
+document.addEventListener("click",e=>{if(!e.target.closest(".menuWrap"))closeMenus()});
+$("bParts").onclick=()=>{closeMenus();$("drawer").classList.toggle("open");$("panel").classList.remove("open")};
+$("bSnapMenu").onclick=()=>{snapOn=!snapOn;
+ $("bSnapMenu").textContent="Snap to grid: "+(snapOn?"On":"Off");hint("Snap-to-grid "+(snapOn?"on":"off")+".")};
+$("bRouteMenu").onclick=()=>{defaultRoute=defaultRoute==="diag"?"ortho":"diag";
+ $("bRouteMenu").textContent="New wire route: "+(defaultRoute==="diag"?"Diagonal":"Right-angle");
+ hint("New wires will route "+(defaultRoute==="diag"?"diagonally":"at right angles")+".");render()};
+$("bExit").onclick=()=>{if(confirm("Exit Circuit Lab? Unsaved circuits will be lost.")){
+ if(window.AndroidBridge&&AndroidBridge.exitApp)AndroidBridge.exitApp();
+ else hint("Use your phone Back button to exit.");}};
+$("bNetCopyMenu").onclick=()=>{const t=spiceNetlist();
+ if(navigator.clipboard)navigator.clipboard.writeText(t);hint("SPICE netlist copied.")};
+$("bNetShare").onclick=async()=>{const t=spiceNetlist();
+ try{if(navigator.share)await navigator.share({title:"Circuit Lab SPICE netlist",text:t});
+ else throw 0;hint("Netlist shared.");}
+ catch(e){if(navigator.clipboard)navigator.clipboard.writeText(t);
+   hint("Sharing unavailable here — netlist copied instead.");}};
+$("bSimSettings").onclick=()=>{showPanel("<h3>Simulation settings</h3>"+
+ "<div class='tip'>Engine: SPICE-style modified nodal analysis. DC operating point for Test, transient (0.5 ms steps, 200 ms) for the oscilloscope.</div>"+
+ "<div class='tip'>Models are simplified teaching models, not full ngspice device models. Wire gauge/length resistance and part failure ratings are included.</div>"+
+ "<div class='tip'>Snap to grid is "+(snapOn?"ON":"OFF")+" and new wires route "+(defaultRoute==="diag"?"diagonally":"at right angles")+" — change both in Functions ▾.</div>"+
+ "<div class='row'><button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>")};
 $("bView").onclick=()=>{mode=mode==="schematic"?"physical":"schematic";
  $("bView").textContent="View: "+(mode==="schematic"?"Schematic":"Physical");
  document.body.style.background=mode==="schematic"?"#0a1628":"#1a1a1a";render()};
-$("bSim").onclick=()=>{simOn=!simOn;$("bSim").textContent=simOn?"⏸ Stop":"▶ Test";
+$("bSim").onclick=()=>{simOn=!simOn;$("bSim").textContent=simOn?"⏸ Stop simulation":"▶ Test simulation";
  $("bSim").classList.toggle("on",simOn);
  if(simOn){capState={};indState={};simRes=simulate();
    hint("Testing: yellow dashes = current flow, labels = pin voltages. Simplified DC models (SPICE-style MNA) — see Tips.");}
  render()};
 $("bZoomIn").onclick=()=>{view.k=Math.min(3,view.k*1.25);render()};
 $("bZoomOut").onclick=()=>{view.k=Math.max(0.2,view.k/1.25);render()};
-$("bClear").onclick=()=>{if(confirm("Clear the whole board?")){parts=[];wires=[];sel=null;selWire=null;selBend=-1;wireFrom=null;refresh();$("panel").classList.remove("open")}};
+$("bNew").onclick=()=>{if(confirm("Start a new circuit? The board will be cleared.")){parts=[];wires=[];sel=null;selWire=null;selBend=-1;wireFrom=null;pendingWire=null;refresh();$("panel").classList.remove("open");hint("New circuit — tap ➕ Parts to begin.")}};
 function showPanel(html){const p=$("panel");p.innerHTML=html;p.classList.add("open")}
 function parseVal(s){s=String(s).trim().toLowerCase().replace("ω","").replace("ohm","");
  const m=s.match(/^([\d.]+)\s*(meg|k|m|u|µ|n|p)?/);if(!m)return NaN;
@@ -919,7 +1114,9 @@ function showPartPanel(p){
   "<button id='pRot'>⟳ Rotate</button><button id='pDup'>Duplicate</button>"+
   "<button id='pDel' class='danger'>Delete</button><button id='pClose'>Close</button></div>"+
   (cur!=null?"<p>Current through it: <b>"+(cur<0.001?(cur*1e6).toFixed(0)+" µA":cur<1?(cur*1000).toFixed(1)+" mA":cur.toFixed(2)+" A")+"</b></p>":"")+
-  "<p style='opacity:.8;font-size:14px'>Type values like 4.7k, 10u, 100n. Tap pins to wire.</p>");
+   "<h3 style='margin-top:14px'>Pins — what each one does</h3>"+
+  pinsFor(p).map(pin=>"<div class='tip' style='margin:5px 0;padding:8px 10px'><b>"+pinLabel(p,pin)+"</b> — "+pinInfo(p,pin)+"</div>").join("")+
+  "<p style='opacity:.8;font-size:14px'>Type values like 4.7k, 10u, 100n. Tap a pin, tap another pin, then OK Connect to wire.</p>");
  $("pSet").onclick=()=>{const v=parseVal($("pv").value);
    if(!isNaN(v)&&v>0){p.value=v;refresh();showPartPanel(p);hint(p.label+" set to "+v+" "+unitFor(p))}};
  $("pPreset").onchange=e=>{p.value=parseFloat(e.target.value);refresh();showPartPanel(p)};
@@ -987,11 +1184,14 @@ $("bScope").onclick=()=>{
 /* save / load / examples */
 function serialize(){return JSON.stringify({parts,wires,nextId})}
 function loadData(s){const d=JSON.parse(s);parts=d.parts||[];wires=d.wires||[];
- nextId=d.nextId||(Math.max(0,...parts.map(p=>p.id))+1);sel=null;selWire=null;selBend=-1;wireFrom=null;
+ nextId=d.nextId||(Math.max(0,...parts.map(p=>p.id))+1);sel=null;selWire=null;selBend=-1;wireFrom=null;pendingWire=null;
  wires.forEach(normWire);parts.forEach(normPart);refresh()}
-$("bSave").onclick=()=>{const name=prompt("Name this circuit:","My circuit");if(!name)return;
- const all=JSON.parse(localStorage.getItem("circuitlab")||"{}");all[name]=serialize();
- localStorage.setItem("circuitlab",JSON.stringify(all));hint("Saved '"+name+"'.")};
+let currentName="My circuit";
+function saveCircuit(name){const all=JSON.parse(localStorage.getItem("circuitlab")||"{}");
+ all[name]=serialize();localStorage.setItem("circuitlab",JSON.stringify(all));
+ currentName=name;hint("Saved '"+name+"'.")}
+$("bSave").onclick=()=>saveCircuit(currentName);
+$("bSaveAs").onclick=()=>{const name=prompt("Save circuit as:",currentName);if(name)saveCircuit(name)};
 $("bLoad").onclick=()=>{const all=JSON.parse(localStorage.getItem("circuitlab")||"{}");
  const names=Object.keys(all);
  showPanel("<h3>Load circuit</h3>"+(names.length?names.map(nm=>
@@ -1000,7 +1200,7 @@ $("bLoad").onclick=()=>{const all=JSON.parse(localStorage.getItem("circuitlab")|
    :"<p>No saved circuits yet.</p>")+
   "<div class='row'><button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>");
  document.querySelectorAll("[data-load]").forEach(b=>b.onclick=()=>{
-   loadData(all[b.dataset.load]);$("panel").classList.remove("open");hint("Loaded '"+b.dataset.load+"'.")});
+   loadData(all[b.dataset.load]);currentName=b.dataset.load;$("panel").classList.remove("open");hint("Loaded '"+b.dataset.load+"'.")});
  document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{
    delete all[b.dataset.del];localStorage.setItem("circuitlab",JSON.stringify(all));$("bLoad").onclick()});};
 function findItem(label){for(const c of CAT)for(const i of c.items)if(i.label===label)return i;return null}
@@ -1095,10 +1295,15 @@ svg.addEventListener("pointerdown",e=>{
      cx:(pts[0].x+pts[1].x)/2,cy:(pts[0].y+pts[1].y)/2,vx:view.x,vy:view.y};drag=null;return}
  const pinEl=e.target.closest(".pin");
  if(pinEl){const pid=+pinEl.dataset.pid,pin=pinEl.dataset.pin;
-   if(!wireFrom){wireFrom={pid,pin};hint("Wire started at "+pin+". Now tap the pin it should connect to.");}
+   if(pendingWire){
+     if(!(pendingWire.a.pid===pid&&pendingWire.a.pin===pin)){
+       pendingWire={a:pendingWire.a,b:{pid,pin}};showWireConfirm();}
+   }
+   else if(!wireFrom){wireFrom={pid,pin};
+     hint("START pin: "+pinDisplay(wireFrom)+". Now tap the pin it should connect to.");}
    else if(wireFrom.pid===pid&&wireFrom.pin===pin){wireFrom=null;hint("Wire cancelled.");}
-   else{wires.push(normWire({id:nextId++,a:wireFrom,b:{pid,pin},color:$("wireColor").value,bends:[],route:"ortho"}));
-     wireFrom=null;hint("Wired! Tap another pin to keep wiring, or ▶ Test.");}
+   else{pendingWire={a:wireFrom,b:{pid,pin}};showWireConfirm();
+     hint("Preview only — tap OK Connect to make the wire, or Cancel/Delete.");}
    refresh();return}
  const bendEl=e.target.closest("[data-bend]");
  if(bendEl){const[wid,idx]=bendEl.dataset.bend.split(":").map(Number);

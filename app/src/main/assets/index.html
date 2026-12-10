@@ -54,6 +54,9 @@ text{user-select:none;pointer-events:none}
 <button id="bSave">💾 Save</button>
 <button id="bSaveAs">💾 Save As…</button>
 <button id="bEx">📚 Examples</button>
+<button id="bImport">📥 Import circuit file…</button>
+<button id="bExport">📤 Export circuit file</button>
+<input id="importFile" type="file" accept=".json,application/json" style="display:none">
 <button id="bExit">🚪 Exit app</button>
 </div></div>
 <div class="menuWrap"><button class="menuBtn" data-menu="fnMenu">Functions ▾</button>
@@ -96,7 +99,7 @@ const svg=$("svg"),world=$("world"),gW=$("wires"),gP=$("parts"),gPin=$("pins");
 let view={x:60,y:60,k:1},mode="schematic",simOn=false,simRes=null;
 let parts=[],wires=[],nextId=1,sel=null,wireFrom=null;
 let selWire=null,selBend=-1,snapOn=true,lastWireTap=null,pendingWire=null,defaultRoute="ortho";
-let SIM_DT=0,capState={},indState={};
+let SIM_DT=0,SIM_T=0,SIM_PREV=null,capState={},indState={};
 /* ---------- catalog ---------- */
 const E12=[1,1.2,1.5,1.8,2.2,2.7,3.3,3.9,4.7,5.6,6.8,8.2];
 function fmtR(v){if(v>=1e6)return(v/1e6)+"MΩ";if(v>=1e3)return(v/1e3)+"kΩ";return v+"Ω"}
@@ -111,7 +114,7 @@ cat("Potentiometers / variable",[100,500,1000,5000,10000,50000,100000,500000,100
  .concat([1000,10000,100000].map(v=>({label:"Trimmer pot "+fmtR(v),type:"pot",value:v}))));
 let caps=[];[10,22,47,100,220,470].forEach(p=>caps.push({label:"Ceramic cap "+p+"pF",type:"cap",value:p*1e-12}));
 [1,2.2,4.7,10,22,47,100,220,470].forEach(n=>caps.push({label:"Ceramic cap "+n+"nF",type:"cap",value:n*1e-9}));
-[0.1,0.22,0.47,1,2.2,4.7,10].forEach(u=>caps.push({label:"Film cap "+u+"µF",type:"cap",value:u*1e-6}));
+[0.1,0.22,0.47,1,2.2,4.7,10,22,47,100].forEach(u=>caps.push({label:"Film cap "+u+"µF",type:"cap",value:u*1e-6}));
 [1,2.2,4.7,10,22,47,100,220,470,1000,2200,4700].forEach(u=>caps.push({label:"Electrolytic cap "+u+"µF",type:"ecap",value:u*1e-6}));
 cat("Capacitors",caps);
 let inds=[];[1,2.2,4.7,10,22,47,100,220,470].forEach(u=>inds.push({label:"Inductor "+u+"µH",type:"inductor",value:u*1e-6}));
@@ -126,7 +129,7 @@ let leds=[];[["Red",2.0,"#e53935"],["Green",2.2,"#43a047"],["Yellow",2.1,"#fdd83
  leds.push({label:"LED "+c[0]+" high-bright",type:"led",value:c[1],color:c[2]});});
 cat("LEDs",leds);
 cat("Transistors (BJT)",["2N2222 NPN","2N3904 NPN","BC547 NPN","BC337 NPN","S8050 NPN","TIP120 NPN Darlington","TIP31 NPN power","BD139 NPN","2N3906 PNP","BC557 PNP","BC327 PNP","S8550 PNP","TIP127 PNP Darlington","TIP32 PNP power","BD140 PNP","2N4401 NPN","2N4403 PNP","PN2222 NPN","MPS2222 NPN","C1815 NPN","A1015 PNP","D882 NPN","B772 PNP","MJE3055 NPN power"].map(n=>({label:"Transistor "+n,type:"transistor",sub:n.includes("PNP")?"pnp":"npn",value:100})));
-cat("MOSFETs",["IRF540N N-ch","IRFZ44N N-ch","IRF9540 P-ch","IRF4905 P-ch","2N7000 N-ch","BS170 N-ch","IRLZ44N N-ch logic","AO3400 N-ch SMD","AO3401 P-ch SMD","IRF3205 N-ch","IRF640 N-ch","IRF740 N-ch","IRF840 N-ch","FQP30N06 N-ch","IRF520 N-ch","IRF9530 P-ch","IRF9Z34 P-ch","SI2302 N-ch SMD","IRLML2502 N-ch","FDN337N N-ch"].map(n=>({label:"MOSFET "+n,type:"mosfet",sub:n.includes("P-ch")?"p":"n",value:2.5})));
+cat("MOSFETs",["IRF540N N-ch","IRFZ44N N-ch","IRF9540 P-ch","IRF4905 P-ch","2N7000 N-ch","BS170 N-ch","IRLZ44N N-ch logic","AO3400 N-ch SMD","AO3401 P-ch SMD","IRF3205 N-ch","IRF640 N-ch","IRF740 N-ch","IRF840 N-ch","FQP30N06 N-ch","IRF520 N-ch","IRF9530 P-ch","IRF9Z34 P-ch","SI2302 N-ch SMD","IRLML2502 N-ch","FDN337N N-ch","IRF9640 P-ch high-voltage"].map(n=>({label:"MOSFET "+n,type:"mosfet",sub:n.includes("P-ch")?"p":"n",value:2.5})));
 cat("ICs — timers, op-amps, regulators",[
  {label:"IC NE555 timer",type:"ic555",value:5},{label:"IC LM555 timer",type:"ic555",value:5},
  {label:"IC LM358 op-amp",type:"opamp",value:5},{label:"IC UA741 op-amp",type:"opamp",value:12},
@@ -170,7 +173,10 @@ cat("Transformers",[
  {label:"Transformer audio 8Ω",type:"transformer",value:0.5},
  {label:"Transformer ferrite SMPS",type:"transformer",value:0.1},
  {label:"Transformer current sense",type:"transformer",value:0.01},
- {label:"Transformer pulse",type:"transformer",value:1}]);
+ {label:"Transformer pulse",type:"transformer",value:1},
+ {label:"Transformer inverter step-up 16V→120V",type:"transformer",value:7.5},
+ {label:"Transformer centre-tap primary 12-0-12→120V",type:"transformer",sub:"ctpri",value:10},
+ {label:"Transformer centre-tap primary 24-0-24→120V",type:"transformer",sub:"ctpri",value:5}]);
 cat("Power — batteries & supplies",[1.5,3,3.7,4.5,5,6,7.4,9,12,18,24].map(v=>({label:"Battery "+v+"V",type:"battery",value:v}))
  .concat([{label:"Battery 25.6V LiFePO4",type:"battery",value:25.6}])
  .concat([3.3,5,9,12,15,24,24.6].map(v=>({label:"DC power supply "+v+"V",type:"battery",value:v})))
@@ -184,6 +190,15 @@ cat("Solar & charging",[
  {label:"MPPT charge controller 12/24V",type:"mppt",value:29.2,value2:10},
  {label:"MPPT charge controller 20A",type:"mppt",value:29.2,value2:20},
  {label:"PWM charge controller 12/24V",type:"mppt",sub:"pwm",value:29.2,value2:10}]);
+cat("Inverters (DC to AC)",[
+ {label:"IC EGS002 SPWM pure-sine inverter driver",type:"invdrv",sub:"spwm",value:60,value2:120},
+ {label:"IC SG3525 push-pull inverter driver",type:"invdrv",sub:"pushpull",value:60,value2:120},
+ {label:"IC TL494 modified-sine inverter driver",type:"invdrv",sub:"modsine",value:60,value2:120},
+ {label:"IC IR2110 gate driver",type:"ic",sub:"IR2110",value:12},
+ {label:"Boost converter module 12V→150V DC bus",type:"boost",value:150,value2:2},
+ {label:"Boost converter module adjustable",type:"boost",value:24,value2:3},
+ {label:"AC lamp 120V 60W",type:"lamp",value:240},
+ {label:"AC load 120V resistive",type:"lamp",value:120}]);
 cat("Switches, relays & buttons",[
  {label:"Switch SPST on/off",type:"switch",value:1},{label:"Switch SPDT changeover",type:"spdt",value:1},
  {label:"Pushbutton (momentary)",type:"pushbutton",value:1},{label:"Pushbutton latching",type:"switch",value:1},
@@ -201,7 +216,7 @@ cat("Motors, buzzers, lamps & loads",[
  {label:"Heating element",type:"lamp",value:50},{label:"Solenoid",type:"motor",value:15},
  {label:"Seven-seg display",type:"sevenseg",value:2},{label:"LCD 16x2 display",type:"ic",sub:"LCD16x2",value:5},
  {label:"OLED display module",type:"ic",sub:"OLED",value:3.3}]);
-cat("Fuses, crystals & misc",[0.1,0.5,1,2,3,5,10].map(v=>({label:"Fuse "+v+"A",type:"fuse",value:v}))
+cat("Fuses, crystals & misc",[0.1,0.5,1,2,3,5,10,15,20,30].map(v=>({label:"Fuse "+v+"A",type:"fuse",value:v}))
  .concat([{label:"Crystal 16MHz",type:"crystal",value:16},{label:"Crystal 8MHz",type:"crystal",value:8},
  {label:"Crystal 32.768kHz",type:"crystal",value:0.032},{label:"Ceramic resonator",type:"crystal",value:10},
  {label:"Ground (GND)",type:"ground",value:0},{label:"Power rail +5V",type:"rail",value:5},
@@ -225,7 +240,7 @@ const IC_PINS={
  "HC-SR04":["VCC","TRIG","ECHO","GND"],PIR:["VCC","OUT","GND"],
  A3144:["VCC","OUT","GND"],TSOP:["VCC","OUT","GND"],MIC:["VCC","OUT","GND"],
  SERVO:["VCC","SIG","GND"],LCD16x2:["VCC","SDA","SCL","GND","RS","E","D4","D5"],
- OLED:["VCC","SDA","SCL","GND"],
+ OLED:["VCC","SDA","SCL","GND"],IR2110:["VCC","HIN","LIN","GND","HO","LO","VS","VB"],
  "74HC74":["VCC","CLK","D","GND","Q","Q̅","PRE","CLR"],
  "74HC595":["VCC","SER","SRCLK","GND","RCLK","OE","QA","QH"],
  "74HC165":["VCC","SER","CLK","GND","LOAD","QH","QA","NC"],
@@ -280,6 +295,10 @@ function pinInfo(p,pin){
   "PV+":"solar panel + in","PV−":"solar panel − in","BAT+":"battery + (through fuse)",
   "BAT−":"battery −","LOAD+":"load + out","LOAD−":"load − out",
   W:"wiper (moving contact — the adjustable output)","1":"lead 1","2":"lead 2",
+  BUS:"DC bus the bridge switches (gate-drive supply)",PCT:"centre tap of primary (to battery + through fuse)",
+  OUTA:"gate drive output A",OUTB:"gate drive output B",OUTC:"gate drive output C",OUTD:"gate drive output D",
+  FB:"feedback sense (output voltage)",HIN:"high-side input",LIN:"low-side input",
+  HO:"high-side gate out",LO:"low-side gate out",VB:"bootstrap supply",
   T:"terminal / test point",DATA:"data signal (to MCU pin)","SDA":"I2C data","SCL":"I2C clock",
   CLK:"clock input","RST":"reset","SIG":"control signal","ECHO":"echo pulse out",
   INT:"interrupt out","EN":"enable","OE":"output enable","SER":"serial data in",
@@ -315,7 +334,13 @@ function pinsFor(p){
   case "transistor":return[{name:"B",dx:-45,dy:0},{name:"C",dx:30,dy:-40},{name:"E",dx:30,dy:40}];
   case "mosfet":return[{name:"G",dx:-45,dy:0},{name:"D",dx:30,dy:-40},{name:"S",dx:30,dy:40}];
   case "regulator":return[{name:"IN",dx:-45,dy:20},{name:"GND",dx:0,dy:45},{name:"OUT",dx:45,dy:20}];
-  case "transformer":return p.sub==="ct"?
+  case "boost":return[{name:"IN",dx:-45,dy:20},{name:"GND",dx:0,dy:45},{name:"OUT",dx:45,dy:20}];
+  case "invdrv":return p.sub==="pushpull"?
+   dipPins(["BUS","OUTA","OUTB","GND","FB"]):
+   dipPins(["BUS","OUTA","OUTB","GND","OUTD","OUTC"]);
+  case "transformer":return p.sub==="ctpri"?
+   [{name:"P1",dx:-50,dy:-35},{name:"PCT",dx:-50,dy:0},{name:"P2",dx:-50,dy:35},{name:"S1",dx:50,dy:-30},{name:"S2",dx:50,dy:30}]:
+   p.sub==="ct"?
    [{name:"P1",dx:-50,dy:-30},{name:"P2",dx:-50,dy:30},{name:"S1",dx:50,dy:-35},{name:"CT",dx:50,dy:0},{name:"S2",dx:50,dy:35}]:
    [{name:"P1",dx:-50,dy:-30},{name:"P2",dx:-50,dy:30},{name:"S1",dx:50,dy:-30},{name:"S2",dx:50,dy:30}];
   case "relay":return[{name:"COIL+",dx:-50,dy:-30},{name:"COIL−",dx:-50,dy:30},{name:"COM",dx:50,dy:-30},{name:"NO",dx:50,dy:0},{name:"NC",dx:50,dy:30}];
@@ -354,7 +379,9 @@ function defaultRatings(p){
  else if(p.type==="transistor")r={ratingW:L.includes("TIP")||L.includes("MJE")?40:0.6,
    ratingV:40,ratingA:L.includes("TIP")?3:L.includes("BD")?1.5:0.8};
  else if(p.type==="mosfet")r={ratingW:L.includes("2N7000")||L.includes("BS170")?0.4:50,
-   ratingV:L.includes("2N7000")||L.includes("BS170")?60:55,
+   ratingV:L.includes("IRF840")?500:L.includes("IRF740")?400:L.includes("IRF9640")?200:
+     L.includes("IRF640")?200:L.includes("IRF9540")?100:
+     L.includes("2N7000")||L.includes("BS170")?60:55,
    ratingA:L.includes("2N7000")||L.includes("BS170")?0.2:20};
  else if(p.type==="battery"||p.type==="acsource"||p.type==="funcgen"||p.type==="rail")
    r={ratingW:100,ratingV:60,ratingA:20};
@@ -365,10 +392,18 @@ function defaultRatings(p){
  else if(["ic555","logic","mcu","opamp","ic"].includes(p.type))
    r={ratingW:1,ratingV:(p.value||5)+7,ratingA:1};
  else if(p.type==="motor"||p.type==="relay")r={ratingW:20,ratingV:36,ratingA:5};
+ else if(p.type==="invdrv")r={ratingW:2,ratingV:p.sub==="modsine"?250:40,ratingA:2};
+ else if(p.type==="boost")r={ratingW:300,ratingV:30,ratingA:p.value2||2};
+ else if(p.type==="transformer")r={ratingW:300,ratingV:250,ratingA:15};
+ else if(p.type==="lamp"&&L.includes("120V"))r={ratingW:150,ratingV:200,ratingA:2};
  else if(p.type==="lamp"||p.type==="buzzer")r={ratingW:10,ratingV:24,ratingA:2};
  return r;
 }
 function normPart(p){const d=defaultRatings(p);
+ if(p.type==="mosfet"&&p.rds==null){const L=(p.label||"").toUpperCase();
+   p.rds=L.includes("2N7000")||L.includes("BS170")?5:L.includes("IRF840")?0.85:
+     L.includes("IRF740")?0.55:L.includes("IRF9640")?0.5:L.includes("IRF9540")?0.12:
+     L.includes("IRF640")?0.15:L.includes("AO340")?0.05:0.02}
  if(p.ratingW==null)p.ratingW=d.ratingW;if(p.ratingV==null)p.ratingV=d.ratingV;
  if(p.ratingA==null)p.ratingA=d.ratingA;return p}
 function normWire(w){w.bends=w.bends||[];w.route=w.route||"ortho";
@@ -484,10 +519,12 @@ function drawPart(g,p){
    const name=(p.label||"").replace(/^IC /,"").split(" ")[0];
    txt(g,0,4,name,13,"#fff");
    if(t==="regulator")txt(g,0,20,p.value+"V out",11,ACC);
+   if(t==="boost")txt(g,0,20,p.value+"V DC bus",11,ACC);
+   if(t==="invdrv")txt(g,0,20,p.sub==="spwm"?"pure sine":p.sub==="modsine"?"modified sine":"push-pull",11,ACC);
    pins.forEach(pin=>{line(g,pin.dx,pin.dy,pin.dx>0?w/2:-w/2,pin.dy);
      txt(g,pin.dx>0?w/2-4:-w/2+4,pin.dy+4,pinLabel(p,pin),10,"#81d4fa",pin.dx>0?"end":"start");});
  }
- const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal|Solar panel|Buck converter) /,"");
+ const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal|Solar panel|Buck converter|Boost converter module) /,"");
  txt(g,0,(t==="battery"||t==="ground"||t==="solar")?62:t==="mppt"?76:52,lbl,12,"#b3e5fc");
  if(p.failed){el("rect",{x:-46,y:-40,width:92,height:80,rx:10,fill:"rgba(0,0,0,0.55)"},g);
    line(g,-34,-30,34,30,"#ff1744",5);line(g,34,-30,-34,30,"#ff1744",5);
@@ -679,8 +716,12 @@ function simulate(){
  const nodes={};let nn=0;
  parts.forEach(p=>pinsFor(p).forEach(pin=>{const r=find(key(p.id,pin.name));
    if(r!==ref&&!(r in nodes))nodes[r]=nn++}));
- const nodeOf=(pid,pin)=>{const r=find(key(pid,pin));return r===ref?-1:nodes[r]};
- let prevV={},result=null;
+ const nodeCache={};
+ const nodeOf=(pid,pin)=>{const k=pid+":"+pin;
+   if(k in nodeCache)return nodeCache[k];
+   const r=find(key(pid,pin));return nodeCache[k]=(r===ref?-1:nodes[r])};
+ const partMap={};parts.forEach(p=>partMap[p.id]=p);
+ let prevV=(SIM_DT&&SIM_PREV)?Object.assign({},SIM_PREV):{},result=null;
  for(let iter=0;iter<25;iter++){
   const vsrcs=[];const elems=[];
   const R=(a,b,r,pid)=>elems.push({kind:"r",a,b,r:Math.max(r,1e-4),pid});
@@ -698,7 +739,7 @@ function simulate(){
    if(t==="resistor"||t==="thermistor"||t==="ldr")R(N("1"),N("2"),p.value||1000,p.id);
    else if(t==="pot"){const pos=p.pos==null?0.5:p.pos;
      R(N("1"),N("W"),Math.max(1,p.value*(1-pos)),p.id);R(N("W"),N("2"),Math.max(1,p.value*pos),p.id);}
-   else if(t==="inductor"){if(SIM_DT){elems.push({kind:"l",a:N("1"),b:N("2"),l:p.value||1e-3,pid:p.id})}else R(N("1"),N("2"),1,p.id)}
+   else if(t==="inductor"){if(SIM_DT){elems.push({kind:"l",a:N("1"),b:N("2"),l:p.value||1e-3,pid:p.id})}else R(N("1"),N("2"),0.2,p.id)}
    else if(t==="fuse")R(N("1"),N("2"),Math.max(0.01,0.2/Math.max(p.value||1,0.1)),p.id);
    else if(t==="cap"||t==="ecap"){if(SIM_DT){elems.push({kind:"c",a:N(pinsFor(p)[0].name),b:N(pinsFor(p)[1].name),c:p.value||1e-6,pid:p.id})}else R(N(pinsFor(p)[0].name),N(pinsFor(p)[1].name),1e9,p.id)}
    else if(t==="crystal")R(N("1"),N("2"),1e9,p.id);
@@ -717,7 +758,7 @@ function simulate(){
      R(N("B"),N("E"),on?800:1e8,p.id);R(N("C"),N("E"),on?40:1e8,p.id);}
    else if(t==="mosfet"){const vg=prevV[N("G")]||0,vs=prevV[N("S")]||0;
      const on=p.sub==="p"?(vs-vg>(p.value||2.5)):(vg-vs>(p.value||2.5));
-     R(N("D"),N("S"),on?1.5:1e8,p.id);R(N("G"),N("S"),1e8,p.id);}
+     R(N("D"),N("S"),on?(p.rds||0.1):1e8,p.id);R(N("G"),N("S"),1e8,p.id);}
    else if(t==="regulator"){const vin=prevV[N("IN")]||0;
      const out=Math.sign(p.value)*Math.min(Math.abs(p.value),Math.max(0,Math.abs(vin)-1.5));
      const iout=Math.abs(p._iout||0.02);
@@ -739,10 +780,47 @@ function simulate(){
      if(vbat>=(p.value||29.2))charge=Math.min(charge,0.2);
      p._chargeA=charge;ISRC(N("BAT−"),N("BAT+"),charge,p.id);
      R(N("BAT+"),N("LOAD+"),0.01,p.id);R(N("LOAD−"),N("BAT−"),0.01,p.id);}
-   else if(t==="transformer"){R(N("P1"),N("P2"),120,p.id);
-     const vp=(prevV[N("P1")]||0)-(prevV[N("P2")]||0);
-     if(p.sub==="ct"){VS(N("S1"),N("CT"),vp*p.value,p.id);VS(N("CT"),N("S2"),vp*p.value,p.id);}
-     else VS(N("S1"),N("S2"),vp*p.value,p.id);}
+   else if(t==="transformer"){
+     /* ideal transformer: Vs = ratio*Vp and power conserved (Ip = -ratio*Is),
+        so load current reflects back to the primary / MOSFETs / fuse */
+     if(p.sub==="ctpri"){R(N("P1"),N("PCT"),2000,p.id);R(N("P2"),N("PCT"),2000,p.id);
+       elems.push({kind:"xfmrct",p1:N("P1"),pct:N("PCT"),p2:N("P2"),s1:N("S1"),s2:N("S2"),
+         ratio:p.value||10,pid:p.id,vi:vsrcs.length});vsrcs.push(1,1,1);}
+     else if(p.sub==="ct"){R(N("P1"),N("P2"),2000,p.id);
+       elems.push({kind:"xfmr",p1:N("P1"),p2:N("P2"),s1:N("S1"),s2:N("CT"),
+         ratio:p.value,pid:p.id,vi:vsrcs.length});vsrcs.push(1,1);
+       elems.push({kind:"xfmr",p1:N("P1"),p2:N("P2"),s1:N("CT"),s2:N("S2"),
+         ratio:p.value,pid:p.id,vi:vsrcs.length});vsrcs.push(1,1);}
+     else{R(N("P1"),N("P2"),2000,p.id);
+       elems.push({kind:"xfmr",p1:N("P1"),p2:N("P2"),s1:N("S1"),s2:N("S2"),
+         ratio:p.value||1,pid:p.id,vi:vsrcs.length});vsrcs.push(1,1);}}
+   else if(t==="boost"){const vin=(prevV[N("IN")]||0)-(prevV[N("GND")]||0);
+     const iout=Math.abs(p._iout||0.1);
+     const iin=vin>3?Math.abs(p.value)*iout/(0.85*vin):0;
+     R(N("IN"),N("GND"),iin>0.001?Math.max(0.05,vin/iin):5000,p.id);
+     VS(N("OUT"),N("GND"),vin>3?p.value:0,p.id);}
+   else if(t==="invdrv"){const bus=(prevV[N("BUS")]||0)-(prevV[N("GND")]||0);
+     R(N("BUS"),N("GND"),5000,p.id);
+     const freq=p.value||60,ph=2*Math.PI*freq*SIM_T,sn=Math.sin(ph);
+     const hi=Math.max(bus,0);
+     if(p.sub==="pushpull"){const a=!SIM_DT||sn>=0;
+       VS(N("OUTA"),N("GND"),a?hi:0,p.id);VS(N("OUTB"),N("GND"),a?0:hi,p.id);
+       R(N("FB"),N("GND"),100000,p.id);}
+     else if(p.sub==="modsine"){const st=!SIM_DT?1:(sn>0.535?1:sn<-0.535?-1:0);
+       /* P-channel tops / N-channel bottoms, 3 steps: +peak / zero / -peak */
+       VS(N("OUTA"),N("GND"),st===1?0:hi,p.id);
+       VS(N("OUTB"),N("GND"),st===-1||st===0?hi:0,p.id);
+       VS(N("OUTC"),N("GND"),st===-1?0:hi,p.id);
+       VS(N("OUTD"),N("GND"),st===1||st===0?hi:0,p.id);}
+     else{ /* SPWM: duty of each leg follows the sine, carrier pulses averaged by LC filter */
+       let lt,rt;
+       if(!SIM_DT){lt=true;rt=false}
+       else{const carrier=2300,cp=(SIM_T*carrier)%1,tri=cp<0.5?cp*2:2-cp*2;
+         lt=tri<0.5+0.47*sn;rt=tri<0.5-0.47*sn;}
+       VS(N("OUTA"),N("GND"),lt?0:hi,p.id);
+       VS(N("OUTB"),N("GND"),lt?0:hi,p.id);
+       VS(N("OUTC"),N("GND"),rt?0:hi,p.id);
+       VS(N("OUTD"),N("GND"),rt?0:hi,p.id);}}
    else if(t==="relay"){R(N("COIL+"),N("COIL−"),200,p.id);
      const vc=Math.abs((prevV[N("COIL+")]||0)-(prevV[N("COIL−")]||0));
      R(N("COM"),N(vc>p.value*0.6?"NO":"NC"),0.01,p.id);}
@@ -783,6 +861,25 @@ function simulate(){
    else if(e.kind==="d"){const g=1/e.r;stampG(e.a,e.b,g);
      const i=e.vf*g;if(e.a>=0)A[e.a][n]+=i;if(e.b>=0)A[e.b][n]-=i;}
    else if(e.kind==="i"){if(e.a>=0)A[e.a][n]-=e.amps;if(e.b>=0)A[e.b][n]+=e.amps;}
+   else if(e.kind==="xfmr"){const kp=nn+e.vi,ks=nn+e.vi+1,r=e.ratio;
+     if(e.p1>=0)A[e.p1][kp]+=1;if(e.p2>=0)A[e.p2][kp]-=1;
+     if(e.s1>=0)A[e.s1][ks]+=1;if(e.s2>=0)A[e.s2][ks]-=1;
+     /* row kp: (Vs1-Vs2) - ratio*(Vp1-Vp2) = 0 */
+     if(e.s1>=0)A[kp][e.s1]+=1;if(e.s2>=0)A[kp][e.s2]-=1;
+     if(e.p1>=0)A[kp][e.p1]-=r;if(e.p2>=0)A[kp][e.p2]+=r;
+     /* row ks: Ip + ratio*Is = 0 (power conserved) */
+     A[ks][kp]+=1;A[ks][ks]+=r;}
+   else if(e.kind==="xfmrct"){const k1=nn+e.vi,k2=nn+e.vi+1,ks=nn+e.vi+2,r=e.ratio;
+     if(e.p1>=0)A[e.p1][k1]+=1;if(e.p2>=0)A[e.p2][k2]+=1;
+     if(e.pct>=0){A[e.pct][k1]-=1;A[e.pct][k2]-=1}
+     if(e.s1>=0)A[e.s1][ks]+=1;if(e.s2>=0)A[e.s2][ks]-=1;
+     /* row k1: (Vs1-Vs2) - ratio*(Vpct-Vp1) = 0 */
+     if(e.s1>=0)A[k1][e.s1]+=1;if(e.s2>=0)A[k1][e.s2]-=1;
+     if(e.pct>=0)A[k1][e.pct]-=r;if(e.p1>=0)A[k1][e.p1]+=r;
+     /* row k2: Vp1 + Vp2 - 2*Vpct = 0 (centre-tap autotransformer) */
+     if(e.p1>=0)A[k2][e.p1]+=1;if(e.p2>=0)A[k2][e.p2]+=1;if(e.pct>=0)A[k2][e.pct]-=2;
+     /* row ks: Ip1 - Ip2 - ratio*Is = 0 (power conserved) */
+     A[ks][k1]+=1;A[ks][k2]-=1;A[ks][ks]-=r;}
    else if(e.kind==="v"){const k=nn+e.vi;
      if(e.a>=0){A[e.a][k]+=1;A[k][e.a]+=1}
      if(e.b>=0){A[e.b][k]-=1;A[k][e.b]-=1}
@@ -807,9 +904,11 @@ function simulate(){
     else if(e.kind==="l")i=(indState[e.pid]||0)+(SIM_DT/Math.max(e.l,1e-9))*((V[e.a]||0)-(V[e.b]||0));
     else if(e.kind==="d")i=((V[e.a]||0)-(V[e.b]||0)-e.vf)/e.r;
     else if(e.kind==="i")i=e.amps;
+    else if(e.kind==="xfmr")i=x[nn+e.vi];
+    else if(e.kind==="xfmrct")i=Math.max(Math.abs(x[nn+e.vi]),Math.abs(x[nn+e.vi+1]));
     else if(e.kind==="v")i=-x[nn+e.vi];
     cur[e.pid]=(cur[e.pid]||0)+Math.abs(i);e._i=i;
-    const pp=partById(e.pid);if(pp&&pp.type==="regulator"&&e.kind==="v")pp._iout=Math.abs(i);});
+    const pp=partMap[e.pid];if(pp&&(pp.type==="regulator"||pp.type==="boost")&&e.kind==="v")pp._iout=Math.abs(i);});
   parts.forEach(p=>{
     if(p.type==="led")bright[p.id]=Math.min(1,Math.abs(cur[p.id]||0)/0.02);
     else if(p.type==="lamp")bright[p.id]=Math.min(1,Math.abs(cur[p.id]||0)/0.15);
@@ -824,14 +923,15 @@ function simulate(){
   const pinV={},pinCur={};
   parts.forEach(p=>pinsFor(p).forEach(pin=>{
     pinV[p.id+":"+pin.name]=V[nodeOf(p.id,pin.name)]||0;
-    pinCur[p.id+":"+pin.name]=cur[p.id]||0;}));
+    if(!SIM_DT)pinCur[p.id+":"+pin.name]=cur[p.id]||0;}));
   const wireCur={};
-  elems.forEach(e=>{if(e.wid!=null)wireCur[e.wid]=e._i||0});
-  wires.forEach(w=>{if(wireCur[w.id]==null)wireCur[w.id]=0});
+  if(!SIM_DT){elems.forEach(e=>{if(e.wid!=null)wireCur[e.wid]=e._i||0});
+    wires.forEach(w=>{if(wireCur[w.id]==null)wireCur[w.id]=0});}
   result={V,cur,bright,pinV,wireCur,segs,ref,nodes,singular,nodeOf,elems};
   let delta=0;for(const k in V)delta=Math.max(delta,Math.abs(V[k]-(prevV[k]||0)));
-  prevV=V;if(delta<1e-4&&iter>3)break;
+  prevV=V;if(delta<1e-4&&iter>=(SIM_DT?1:3))break;
  }
+ if(result&&SIM_DT)SIM_PREV=result.V;
  if(result&&!SIM_DT&&!simulate._failPass){
    const broke=evaluateFailures(result);
    if(broke){simulate._failPass=true;const r2=simulate();simulate._failPass=false;
@@ -873,6 +973,14 @@ function evaluateFailures(res){
   else if(t==="mppt"){const vpv=V(p.id,"PV+")-V(p.id,"PV−");
     if(vpv>p.ratingV)fail(p,"Charge controller failed: panel voltage "+vpv.toFixed(1)+"V, max "+p.ratingV+"V. Fix: replace it and use fewer panels in series or a higher-voltage controller.");
     else if(vpv<-1)fail(p,"Charge controller failed: panel wired backwards ("+Math.abs(vpv).toFixed(1)+"V reverse on PV terminals). Fix: replace it and swap PV+ / PV−.");}
+  else if(t==="invdrv"){const bus=V(p.id,"BUS")-V(p.id,"GND");
+    if(bus>p.ratingV)fail(p,"Inverter driver failed: bus "+bus.toFixed(1)+"V, max "+p.ratingV+"V. Fix: replace it and lower the DC bus or use a higher-voltage driver/bridge.");
+    else if(bus<-1)fail(p,"Inverter driver failed: BUS wired backwards ("+Math.abs(bus).toFixed(1)+"V reverse). Fix: replace it and swap BUS/GND.");}
+  else if(t==="boost"){const vin=V(p.id,"IN")-V(p.id,"GND");
+    const ve=(res.elems||[]).find(e=>e.pid===p.id&&e.kind==="v");
+    const iout=Math.abs(ve?ve._i||0:0);
+    if(vin>p.ratingV)fail(p,"Boost converter failed: input "+vin.toFixed(1)+"V, max "+p.ratingV+"V. Fix: replace it and lower the input voltage.");
+    else if(iout>p.ratingA)fail(p,"Boost converter overheated/shut down: output "+iout.toFixed(2)+"A, max "+p.ratingA+"A. Fix: replace it, lighten the AC load, or use a bigger boost stage.");}
   else if(["ic555","logic","mcu","opamp","ic"].includes(t)){
     const vccPin=t==="opamp"?"+V":"VCC",gndPin=t==="opamp"?"V−":"GND";
     const v=V(p.id,vccPin)-V(p.id,gndPin);
@@ -918,8 +1026,10 @@ function diagnose(){
     const signed=ve?ve._i||0:Math.abs(simRes.cur[s.id]||0);
     if(signed<-0.05)return; /* negative = being charged, not a short */
     const i=Math.abs(signed);
-    if(i>20)T("bad","<b>BATTERY SHORT / massive overload:</b> "+s.label+" is delivering "+i.toFixed(1)+"A. In real life wires melt and batteries vent. Fix: disconnect, find the short, add a fuse.");
-    else if(i>2)T("bad","<b>Short circuit!</b> "+s.label+" is pushing "+i.toFixed(1)+"A — + and − are joined with almost no resistance. Fix: check for a wire straight across the supply and add a load/resistor in series.");});
+    const hasInv=parts.some(p=>p.type==="invdrv");
+    if(i>40||(i>20&&!hasInv))T("bad","<b>BATTERY SHORT / massive overload:</b> "+s.label+" is delivering "+i.toFixed(1)+"A. In real life wires melt and batteries vent. Fix: disconnect, find the short, add a fuse.");
+    else if(i>20&&hasInv)T("","<b>Heavy inverter load:</b> "+s.label+" is delivering "+i.toFixed(1)+"A. That can be normal for a big AC load, but check fuse and wire gauge (thick, short cables) and battery capacity.");
+    else if(i>2&&!hasInv)T("bad","<b>Short circuit!</b> "+s.label+" is pushing "+i.toFixed(1)+"A — + and − are joined with almost no resistance. Fix: check for a wire straight across the supply and add a load/resistor in series.");});
   parts.forEach(p=>{
    const i=Math.abs(simRes.cur[p.id]||0);
    if(p.type==="led"){
@@ -941,7 +1051,7 @@ function diagnose(){
      const vccPin=p.type==="opamp"?"+V":"VCC",gndPin=p.type==="opamp"?"V−":"GND";
      const v=(simRes.pinV[p.id+":"+vccPin]||0)-(simRes.pinV[p.id+":"+gndPin]||0);
      if(v<2)T("bad","<b>"+p.label+" has no supply power</b> ("+v.toFixed(1)+"V on its power pins). Fix: wire "+vccPin+" to +"+(p.value||5)+"V and "+gndPin+" to ground.");
-     else if(v>(p.value||5)+1.5)T("bad","<b>"+p.label+" supply is "+v.toFixed(1)+"V — too high</b> for a "+(p.value||5)+"V part. Fix: lower the supply or add a regulator (7805 / AMS1117).");
+     else if(v>(p.type==="ic555"?16:(p.value||5)+1.5))T("bad","<b>"+p.label+" supply is "+v.toFixed(1)+"V — too high</b> for a "+(p.value||5)+"V part. Fix: lower the supply or add a regulator (7805 / AMS1117).");
    }
    if(p.type==="regulator"){
      const vin=Math.abs((simRes.pinV[p.id+":IN"]||0)-(simRes.pinV[p.id+":GND"]||0));
@@ -968,6 +1078,20 @@ function diagnose(){
      else if(chg>0.05)T("good","<b>☀ Charging:</b> panel "+vpv.toFixed(1)+"V → controller → battery "+vbat.toFixed(1)+"V at about "+chg.toFixed(1)+"A (absorption set "+(p.value||29.2)+"V). Fuse between controller and battery, common negative, load on LOAD terminals.");
      else if(vpv>1)T("","<b>Charge controller isn't charging.</b> Check battery is wired to BAT terminals (through a fuse) and panel voltage is above battery voltage.");
    }
+   if(p.type==="boost"){
+     const vin=(simRes.pinV[p.id+":IN"]||0)-(simRes.pinV[p.id+":GND"]||0);
+     const vout=(simRes.pinV[p.id+":OUT"]||0)-(simRes.pinV[p.id+":GND"]||0);
+     if(vin>3)T("good","<b>Boost stage: "+vin.toFixed(1)+"V DC in → "+vout.toFixed(0)+"V DC bus out.</b> The bridge then chops this high-voltage bus into AC. Input current is much higher than output current — thick battery cables and a fuse are essential.");
+     else if(vin>0.5)T("","<b>Boost converter input too low</b> ("+vin.toFixed(1)+"V). Fix: feed it from the battery through a fuse.");}
+   if(p.type==="invdrv"&&!p.failed){
+     const bus=(simRes.pinV[p.id+":BUS"]||0)-(simRes.pinV[p.id+":GND"]||0);
+     const xf=parts.find(q=>q.type==="transformer");
+     const ratio=xf?Math.abs(xf.value||1):1,freq=p.value||60;
+     if(bus>3){
+       if(p.sub==="spwm")T("good","<b>🔌 Pure sine inverter (SPWM):</b> driver pulses the 4-MOSFET H-bridge thousands of times a second, pulse width following a sine; the LC filter smooths it and the transformer steps it up. Output ≈ <b>"+Math.round(0.94*bus*ratio/Math.SQRT2)+" Vrms, "+freq+" Hz</b>, clean sine — safe for motors, fridges, anything. Press 📈 Scope to see the waveform.");
+       else if(p.sub==="pushpull")T("good","<b>🔌 Push-pull inverter:</b> the two MOSFETs take turns pulling each end of the centre-tapped primary to ground, so flux swings both ways and the secondary makes AC. Output ≈ <b>"+Math.round(bus*ratio)+" Vrms, "+freq+" Hz</b>, square-ish wave. Simple, old-school design; each MOSFET sees about twice the supply voltage when off. Press 📈 Scope to see it.");
+       else T("good","<b>🔌 Modified sine inverter:</b> boost stage makes a "+Math.round(bus)+"V DC bus, H-bridge switches it in 3 steps (+peak / zero / −peak). Peak ≈ "+Math.round(bus)+"V but only ≈ <b>"+Math.round(0.8*bus)+" Vrms, "+freq+" Hz</b> because of the zero steps. Cheap inverters do this — fine for lights/heaters, some motors buzz or run hot, no LC filter. Press 📈 Scope to see the steps.");
+     }else T("","<b>Inverter driver has no bus power</b> ("+bus.toFixed(1)+"V on BUS). Fix: wire BUS to battery + (through a fuse) and GND to battery −.");}
    if(p.type==="transistor"||p.type==="mosfet"){
      const g=p.type==="mosfet"?"G":"B";
      if(!wired.has(p.id+":"+g))T("","<b>"+p.label+" "+(g==="G"?"gate":"base")+" is floating</b> (not wired). It will behave randomly. Fix: wire it to a control signal, with a pull-down resistor to ground.");
@@ -1000,6 +1124,9 @@ function spiceNetlist(){
   else if(t==="solar")lines.push(nm("I")+" "+N("−")+" "+N("+")+" DC "+(p.value2||5)+" ; solar panel Voc "+p.value+"V Isc "+(p.value2||5)+"A");
   else if(t==="mppt")lines.push("* "+p.label+" PV+="+N("PV+")+" PV-="+N("PV−")+" BAT+="+N("BAT+")+" BAT-="+N("BAT−")+" LOAD+="+N("LOAD+")+" LOAD-="+N("LOAD−")+" absorption "+p.value+"V max "+(p.value2||10)+"A");
   else if(t==="regulator")lines.push(nm("V")+" "+N("OUT")+" "+N("GND")+" DC "+p.value+" ; "+p.label+" IN="+N("IN"));
+  else if(t==="boost")lines.push(nm("V")+" "+N("OUT")+" "+N("GND")+" DC "+p.value+" ; boost converter IN="+N("IN"));
+  else if(t==="invdrv")lines.push("* "+p.label+" BUS="+N("BUS")+" GND="+N("GND")+" OUTA="+N("OUTA")+" OUTB="+N("OUTB")+(p.sub==="pushpull"?"":" OUTC="+N("OUTC")+" OUTD="+N("OUTD"))+" waveform="+(p.sub==="spwm"?"pure sine SPWM":p.sub==="modsine"?"modified sine 3-step":"push-pull square")+" "+(p.value||60)+"Hz");
+  else if(t==="transformer")lines.push("* "+p.label+" ratio "+p.value+" pins: "+pinsFor(p).map(pin=>pin.name+"="+N(pin.name)).join(" "));
   else if(t==="diode"||t==="schottky"||t==="led"||t==="zener")
     lines.push(nm("D")+" "+N("A")+" "+N("K")+" "+(t==="led"?"LED":t==="zener"?"ZENER":"DGEN"));
   else if(t==="transistor")lines.push(nm("Q")+" "+N("C")+" "+N("B")+" "+N("E")+" "+(p.sub==="pnp"?"PNPGEN":"NPNGEN"));
@@ -1085,8 +1212,10 @@ function parseVal(s){s=String(s).trim().toLowerCase().replace("ω","").replace("
  return parseFloat(m[1])*mult}
 function unitFor(p){return{resistor:"Ω",pot:"Ω",thermistor:"Ω",ldr:"Ω",cap:"F",ecap:"F",inductor:"H",
  battery:"V",acsource:"V",funcgen:"V",rail:"V",led:"V (forward)",diode:"V (forward)",fuse:"A",
- solar:"V (Voc)",mppt:"V (absorption)",regulator:"V (output)"}[p.type]||""}
-function unit2For(p){return{solar:"A (Isc)",mppt:"A (max charge)",regulator:"A (max out)"}[p.type]||""}
+ solar:"V (Voc)",mppt:"V (absorption)",regulator:"V (output)",
+ invdrv:"Hz (AC output)",boost:"V (DC bus out)"}[p.type]||""}
+function unit2For(p){return{solar:"A (Isc)",mppt:"A (max charge)",regulator:"A (max out)",
+ invdrv:"Vrms (target)",boost:"A (max out)"}[p.type]||""}
 function showPartPanel(p){
  normPart(p);
  const cur=simOn&&simRes?Math.abs(simRes.cur[p.id]||0):null;
@@ -1151,35 +1280,75 @@ $("bNet").onclick=()=>{showPanel("<h3>SPICE netlist</h3><textarea id='net' style
  "<p style='opacity:.8;font-size:14px'>Paste into ngspice/LTspice. ICs/modules are listed as comments with pin nodes.</p>");
  $("netCopy").onclick=()=>{const t=$("net");t.select();
    if(navigator.clipboard)navigator.clipboard.writeText(t.value);hint("Netlist copied.")};};
-$("bScope").onclick=()=>{
- if(!parts.length){hint("Build a circuit first, then scope it.");return}
+function acProbeInfo(){
+ const drv=parts.find(p=>p.type==="invdrv");if(!drv)return null;
+ const lamp=parts.find(p=>p.type==="lamp"&&/AC/.test(p.label||""));
+ const xf=parts.find(p=>p.type==="transformer");
+ let a,b,label;
+ if(lamp){a=lamp.id+":+";b=lamp.id+":−";label=lamp.label}
+ else if(xf){a=xf.id+":S1";b=xf.id+":S2";label=xf.label+" secondary"}
+ else return null;
+ const wave=drv.sub==="spwm"?"pure sine (SPWM + LC filter)":
+   drv.sub==="modsine"?"modified sine (3-step)":"push-pull square-ish";
+ return{drv,a,b,label,wave,freq:drv.value||60};
+}
+function runScope(){
  capState={};indState={};parts.forEach(p=>delete p._out);
- SIM_DT=0.0005;const samples=[];let probe=null;
- for(let step=0;step<400;step++){
+ SIM_T=0;SIM_PREV=null;
+ const ac=acProbeInfo();
+ const dt=ac&&ac.drv.sub==="spwm"?0.0001:0.0005;
+ const steps=ac&&ac.drv.sub==="spwm"?2000:400;
+ SIM_DT=dt;const samples=[];let probe=null;
+ for(let step=0;step<steps;step++){
    const r=simulate();
-   if(!probe){let best=0;
-     for(const k in r.pinV){if(Math.abs(r.pinV[k])>best&&!k.endsWith(":GND")){best=Math.abs(r.pinV[k]);probe=k}}
-     probe=probe||Object.keys(r.pinV)[0];}
-   samples.push(r.pinV[probe]||0);
+   if(ac)samples.push((r.pinV[ac.a]||0)-(r.pinV[ac.b]||0));
+   else{
+     if(!probe){let best=0;
+       for(const k in r.pinV){if(Math.abs(r.pinV[k])>best&&!k.endsWith(":GND")){best=Math.abs(r.pinV[k]);probe=k}}
+       probe=probe||Object.keys(r.pinV)[0];}
+     samples.push(r.pinV[probe]||0);}
    (r.elems||[]).forEach(e=>{
      if(e.kind==="c")capState[e.pid]=(r.V[e.a]||0)-(r.V[e.b]||0);
      if(e.kind==="l")indState[e.pid]=e._i||0;});
+   SIM_T+=dt;
  }
- SIM_DT=0;simRes=simulate();render();
- const p=partById(+probe.split(":")[0]);
+ SIM_DT=0;SIM_T=0;SIM_PREV=null;simRes=simulate();
  const mn=Math.min(...samples),mx=Math.max(...samples);
- showPanel("<h3>📈 Scope — "+(p?p.label:probe)+" pin "+probe.split(":")[1]+"</h3>"+
+ const rms=Math.sqrt(samples.reduce((a,v)=>a+v*v,0)/samples.length);
+ const mean=samples.reduce((a,v)=>a+v,0)/samples.length;
+ const crossIdx=[];
+ for(let i=1;i<samples.length;i++)
+   if(samples[i-1]-mean<0&&samples[i]-mean>=0)crossIdx.push(i);
+ const freq=crossIdx.length>1?(crossIdx.length-1)/((crossIdx[crossIdx.length-1]-crossIdx[0])*dt):0;
+ return{samples,dt,steps,probe,ac,mn,mx,rms,freq,peak:Math.max(Math.abs(mn),Math.abs(mx))};
+}
+$("bScope").onclick=()=>{
+ if(!parts.length){hint("Build a circuit first, then scope it.");return}
+ const sc=runScope();render();
+ const samples=sc.samples,mn=sc.mn,mx=sc.mx;
+ let title,info;
+ if(sc.ac){title="📈 Scope — AC output ("+sc.ac.label+")";
+   info="<b>AC output: ≈"+sc.rms.toFixed(0)+" Vrms, "+sc.freq.toFixed(0)+" Hz</b>, peak "+sc.peak.toFixed(0)+"V — "+sc.ac.wave+". "+
+     (sc.ac.drv.sub==="spwm"?"Real SPWM pulses ~20kHz; sim carrier 2.3kHz, LC filter smooths to sine.":"");
+ }else{const p=partById(+sc.probe.split(":")[0]);
+   title="📈 Scope — "+(p?p.label:sc.probe)+" pin "+sc.probe.split(":")[1];
+   info="Transient run: 200 ms, 0.5 ms steps. Min "+mn.toFixed(2)+"V · Max "+mx.toFixed(2)+"V. "+
+     (mx-mn<0.05?"Flat line — this node is steady DC (or nothing is charging/oscillating).":"Waveform is moving — charging or oscillating.");}
+ showPanel("<h3>"+title+"</h3>"+
   "<canvas id='scope' width='640' height='220' style='width:100%;background:#04140a;border-radius:10px'></canvas>"+
-  "<p>Transient run: 200 ms, 0.5 ms steps. Min "+mn.toFixed(2)+"V · Max "+mx.toFixed(2)+"V. "+
-  (mx-mn<0.05?"Flat line — this node is steady DC (or nothing is charging/oscillating).":"Waveform is moving — charging or oscillating.")+"</p>"+
+  "<p>"+info+"</p>"+
   "<div class='row'><button onclick=\"document.getElementById('panel').classList.remove('open')\">Close</button></div>");
  const c=$("scope"),ctx=c.getContext("2d");
  ctx.strokeStyle="#1b5e20";for(let i=1;i<8;i++){ctx.beginPath();ctx.moveTo(i*80,0);ctx.lineTo(i*80,220);ctx.stroke();
    ctx.beginPath();ctx.moveTo(0,i*27.5);ctx.lineTo(640,i*27.5);ctx.stroke();}
  ctx.strokeStyle="#69f0ae";ctx.lineWidth=3;ctx.beginPath();
  const lo=Math.min(0,mn),hi=Math.max(1,mx);
- samples.forEach((v,i)=>{const x=i/(samples.length-1)*630+5,y=210-(v-lo)/(hi-lo)*200;
-   i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
+ const stride=Math.max(1,Math.floor(samples.length/640));
+ let first=true;
+ for(let i=0;i<samples.length;i+=stride){const v=samples[i];
+   const x=i/(samples.length-1)*630+5,y=210-(v-lo)/(hi-lo)*200;
+   first?ctx.moveTo(x,y):ctx.lineTo(x,y);first=false;}
+ ctx.stroke();
 };
 /* save / load / examples */
 function serialize(){return JSON.stringify({parts,wires,nextId})}
@@ -1203,6 +1372,35 @@ $("bLoad").onclick=()=>{const all=JSON.parse(localStorage.getItem("circuitlab")|
    loadData(all[b.dataset.load]);currentName=b.dataset.load;$("panel").classList.remove("open");hint("Loaded '"+b.dataset.load+"'.")});
  document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{
    delete all[b.dataset.del];localStorage.setItem("circuitlab",JSON.stringify(all));$("bLoad").onclick()});};
+$("bImport").onclick=()=>$("importFile").click();
+$("importFile").addEventListener("change",e=>{
+ const f=e.target.files&&e.target.files[0];e.target.value="";
+ if(!f)return;
+ const rd=new FileReader();
+ rd.onload=()=>{try{const d=JSON.parse(rd.result);
+     if(!d||!Array.isArray(d.parts)||!Array.isArray(d.wires))throw new Error("bad format");
+     loadData(rd.result);
+     currentName=f.name.replace(/\.json$/i,"")||"Imported circuit";
+     sel=null;$("panel").classList.remove("open");
+     if(!simOn)$("bSim").onclick();else refresh();
+     hint("Imported '"+f.name+"' — testing. Try 📈 Scope and 💡 Tips.");
+   }catch(err){hint("Could not import that file — it is not a Circuit Lab .json circuit.");}};
+ rd.onerror=()=>hint("Could not read that file.");
+ rd.readAsText(f);
+});
+$("bExport").onclick=()=>{
+ const fname=(currentName||"circuit").replace(/[^\w-]+/g,"-")+".json";
+ if(window.AndroidBridge&&AndroidBridge.saveFile){
+   AndroidBridge.saveFile(fname,serialize());
+   hint("Pick where to save "+fname+" — load it back with File ▾ Import.");return;}
+ const blob=new Blob([serialize()],{type:"application/json"});
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(blob);
+ a.download=fname;
+ document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ hint("Exported circuit file — load it back any time with File ▾ Import.");
+};
 function findItem(label){for(const c of CAT)for(const i of c.items)if(i.label===label)return i;return null}
 function place(label,x,y,rot){const it=findItem(label);const p=addPart(it,x,y);if(rot)p.rot=rot;return p}
 function wire(a,pa,b,pb,color,label,gauge){const w=normWire({id:nextId++,a:{pid:a.id,pin:pa},b:{pid:b.id,pin:pb},color:color||"#e53935",bends:[],route:"ortho",labelText:label||"",gauge:gauge||22});wires.push(w);return w}
@@ -1270,6 +1468,63 @@ const EXAMPLES={
    wire(sw,"2",lamp,"+","#fb8c00","",18);
    wire(lamp,"−",mppt,"LOAD−","#212121","load −",18);
    wire(bat,"−",gnd,"GND","#212121","",14);},
+ "DC to AC #1: H-bridge pure sine inverter":()=>{parts=[];wires=[];view={x:0,y:20,k:0.55};
+   const bat=place("Battery 24V",120,320),fuse=place("Fuse 10A",300,170),
+     drv=place("IC EGS002 SPWM pure-sine inverter driver",300,540),
+     q1=place("MOSFET IRF9540 P-ch",540,180),q2=place("MOSFET IRFZ44N N-ch",540,390),
+     q3=place("MOSFET IRF9540 P-ch",780,180),q4=place("MOSFET IRFZ44N N-ch",780,390),
+     ind=place("Inductor 2.2mH",960,270),cap=place("Film cap 100µF",1030,430),
+     xf=place("Transformer inverter step-up 16V→120V",1180,270),
+     lamp=place("AC lamp 120V 60W",1400,270),gnd=place("Ground (GND)",120,580);
+   wire(bat,"+",fuse,"1","#e53935","+24V",14);
+   wire(fuse,"2",q1,"S","#e53935","+24V bus",14);wire(fuse,"2",q3,"S","#e53935","",14);
+   wire(fuse,"2",drv,"BUS","#e53935","",20);
+   wire(drv,"OUTA",q1,"G","#fdd835","gate A",22);wire(drv,"OUTB",q2,"G","#fdd835","gate B",22);
+   wire(drv,"OUTC",q3,"G","#fdd835","gate C",22);wire(drv,"OUTD",q4,"G","#fdd835","gate D",22);
+   wire(q1,"D",q2,"D","#fb8c00","bridge A",14);wire(q3,"D",q4,"D","#fb8c00","bridge B",14);
+   wire(q1,"D",ind,"1","#fb8c00","",14);wire(ind,"2",xf,"P1","#fb8c00","LC filter",14);
+   wire(ind,"2",cap,"1","#fb8c00","",18);wire(cap,"2",xf,"P2","#212121","",18);
+   wire(q3,"D",xf,"P2","#fb8c00","",14);
+   wire(xf,"S1",lamp,"+","#8e24aa","AC out ~120Vrms 60Hz",18);
+   wire(xf,"S2",lamp,"−","#212121","AC return",18);
+   wire(q2,"S",gnd,"GND","#212121","",14);wire(q4,"S",gnd,"GND","#212121","",14);
+   wire(drv,"GND",gnd,"GND","#212121","",20);wire(bat,"−",gnd,"GND","#212121","common −",14);},
+ "DC to AC #2: Push-pull transformer inverter":()=>{parts=[];wires=[];view={x:0,y:30,k:0.62};
+   const bat=place("Battery 12V",120,320),fuse=place("Fuse 10A",300,170),
+     drv=place("IC SG3525 push-pull inverter driver",300,550),
+     q1=place("MOSFET IRFZ44N N-ch",560,200),q2=place("MOSFET IRFZ44N N-ch",560,430),
+     xf=place("Transformer centre-tap primary 12-0-12→120V",880,315),
+     lamp=place("AC lamp 120V 60W",1150,315),gnd=place("Ground (GND)",120,580);
+   wire(bat,"+",fuse,"1","#e53935","+12V",12);
+   wire(fuse,"2",xf,"PCT","#e53935","centre tap +12V",12);
+   wire(fuse,"2",drv,"BUS","#e53935","",20);
+   wire(drv,"OUTA",q1,"G","#fdd835","gate A",22);wire(drv,"OUTB",q2,"G","#fdd835","gate B",22);
+   wire(drv,"FB",lamp,"+","#43a047","feedback sense",22);
+   wire(q1,"D",xf,"P1","#fb8c00","primary end 1",12);
+   wire(q2,"D",xf,"P2","#fb8c00","primary end 2",12);
+   wire(xf,"S1",lamp,"+","#8e24aa","AC out ~120Vrms 60Hz",18);
+   wire(xf,"S2",lamp,"−","#212121","AC return",18);
+   wire(q1,"S",gnd,"GND","#212121","",12);wire(q2,"S",gnd,"GND","#212121","",12);
+   wire(drv,"GND",gnd,"GND","#212121","",20);wire(bat,"−",gnd,"GND","#212121","common −",12);},
+ "DC to AC #3: Modified sine inverter":()=>{parts=[];wires=[];view={x:0,y:20,k:0.58};
+   const bat=place("Battery 12V",120,320),fuse=place("Fuse 20A",300,180),
+     boost=place("Boost converter module 12V→150V DC bus",500,180),
+     drv=place("IC TL494 modified-sine inverter driver",320,550),
+     q1=place("MOSFET IRF9640 P-ch high-voltage",760,180),q2=place("MOSFET IRF840 N-ch",760,390),
+     q3=place("MOSFET IRF9640 P-ch high-voltage",1000,180),q4=place("MOSFET IRF840 N-ch",1000,390),
+     lamp=place("AC lamp 120V 60W",1240,285),gnd=place("Ground (GND)",120,580);
+   wire(bat,"+",fuse,"1","#e53935","+12V",10);
+   wire(fuse,"2",boost,"IN","#e53935","",10);
+   wire(boost,"OUT",q1,"S","#e53935","+150V DC bus",18);
+   wire(boost,"OUT",q3,"S","#e53935","",18);wire(boost,"OUT",drv,"BUS","#e53935","",20);
+   wire(drv,"OUTA",q1,"G","#fdd835","gate A",22);wire(drv,"OUTB",q2,"G","#fdd835","gate B",22);
+   wire(drv,"OUTC",q3,"G","#fdd835","gate C",22);wire(drv,"OUTD",q4,"G","#fdd835","gate D",22);
+   wire(q1,"D",q2,"D","#fb8c00","bridge A",18);wire(q3,"D",q4,"D","#fb8c00","bridge B",18);
+   wire(q1,"D",lamp,"+","#8e24aa","AC out ~120Vrms 60Hz",18);
+   wire(q3,"D",lamp,"−","#212121","AC return",18);
+   wire(q2,"S",gnd,"GND","#212121","",18);wire(q4,"S",gnd,"GND","#212121","",18);
+   wire(boost,"GND",gnd,"GND","#212121","",12);
+   wire(drv,"GND",gnd,"GND","#212121","",20);wire(bat,"−",gnd,"GND","#212121","common −",10);},
  "RC charge (scope it)":()=>{parts=[];wires=[];
    const bat=place("Battery 5V",130,260),r=place("Resistor 10kΩ",340,150),
      cap=place("Electrolytic cap 100µF",560,260),gnd=place("Ground (GND)",130,450);

@@ -7,6 +7,7 @@ import android.view.WindowManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 public class MainActivity extends Activity {
     private WebView webView;
@@ -15,6 +16,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        float density = getResources().getDisplayMetrics().density;
+        int extra = Math.round(24 * density); // ~quarter inch clear of the system bars
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF0A1628);
+
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF0A1628);
         WebSettings s = webView.getSettings();
@@ -28,7 +35,21 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         webView.setWebViewClient(new WebViewClient());
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        setContentView(webView);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Android 15 is edge-to-edge: pad the container by the status/nav
+        // bar insets plus a quarter inch so toolbars never sit under them.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(0,
+                    insets.getSystemWindowInsetTop() + extra,
+                    0,
+                    insets.getSystemWindowInsetBottom() + extra);
+            return insets;
+        });
+
+        setContentView(root);
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {

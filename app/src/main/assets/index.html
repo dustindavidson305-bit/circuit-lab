@@ -1,24 +1,25 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Circuit Lab</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,Roboto,sans-serif;background:#0a1628;color:#e3f2fd}
-#bar{position:fixed;top:0;left:0;right:0;z-index:20;background:#0d2138;display:flex;gap:6px;padding:8px;overflow-x:auto;align-items:center;border-bottom:2px solid #1565c0}
-#bar button,#bar select{background:#1565c0;color:#fff;border:0;border-radius:10px;padding:12px 14px;font-size:16px;font-weight:600;white-space:nowrap}
+#bar{position:fixed;top:0;left:0;right:0;z-index:20;background:#0d2138;display:flex;gap:6px;padding:14px 8px 10px;overflow-x:auto;overflow-y:hidden;align-items:center;border-bottom:2px solid #1565c0;scrollbar-width:none}
+#bar::-webkit-scrollbar{display:none}
+#bar button,#bar select{background:#1565c0;color:#fff;border:0;border-radius:10px;padding:12px 14px;font-size:16px;font-weight:600;white-space:nowrap;flex:0 0 auto}
 #bar button.on{background:#2e7d32}
 #bar button:active{filter:brightness(1.3)}
-#cv{position:fixed;inset:0;top:58px;bottom:0}
+#cv{position:fixed;inset:0;top:72px;bottom:0}
 svg{width:100%;height:100%;display:block;touch-action:none}
-#drawer{position:fixed;top:58px;left:0;bottom:0;width:min(86vw,340px);background:#0d2138;z-index:30;transform:translateX(-105%);transition:transform .2s;overflow-y:auto;padding:10px;border-right:2px solid #1565c0}
+#drawer{position:fixed;top:72px;left:0;bottom:0;width:min(86vw,340px);background:#0d2138;z-index:30;transform:translateX(-105%);transition:transform .2s;overflow-y:auto;padding:10px;border-right:2px solid #1565c0}
 #drawer.open{transform:none}
 #drawer input{width:100%;padding:12px;font-size:17px;border-radius:10px;border:1px solid #1565c0;background:#0a1628;color:#fff;margin-bottom:8px}
 #drawer details{margin:6px 0;background:#102a47;border-radius:10px}
 #drawer summary{padding:14px;font-size:17px;font-weight:700;cursor:pointer}
 #drawer .item{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid #1b3a5c;color:#e3f2fd;padding:12px 14px;font-size:16px}
 #drawer .item:active{background:#1565c0}
-#panel{position:fixed;left:0;right:0;bottom:0;z-index:25;background:#0d2138;border-top:2px solid #1565c0;padding:10px;display:none;max-height:46vh;overflow-y:auto}
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:25;background:#0d2138;border-top:2px solid #1565c0;padding:10px 10px 22px;display:none;max-height:46vh;overflow-y:auto}
 #panel.open{display:block}
 #panel h3{margin:2px 0 8px;font-size:18px}
 #panel .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -27,9 +28,12 @@ svg{width:100%;height:100%;display:block;touch-action:none}
 #panel input{padding:12px;font-size:17px;border-radius:10px;border:1px solid #1565c0;background:#0a1628;color:#fff;width:150px}
 .tip{background:#102a47;border-left:5px solid #ffb300;border-radius:8px;padding:10px 12px;margin:8px 0;font-size:16px;line-height:1.4}
 .tip.bad{border-color:#e53935}.tip.good{border-color:#43a047}
-#hint{position:fixed;left:8px;bottom:8px;z-index:15;background:rgba(13,33,56,.9);padding:8px 12px;border-radius:10px;font-size:14px;max-width:78vw}
+#hint{position:fixed;left:8px;bottom:22px;z-index:15;background:rgba(13,33,56,.9);padding:8px 12px;border-radius:10px;font-size:14px;max-width:78vw}
 text{user-select:none;pointer-events:none}
 .pin{cursor:pointer}
+.swatch{width:44px;height:44px;border-radius:10px;border:3px solid #546e7a;padding:0}
+.swatch.sel{border-color:#ffd54f}
+.bend{cursor:move}
 </style></head><body>
 <div id="bar">
 <button id="bParts">➕ Parts</button>
@@ -48,7 +52,7 @@ text{user-select:none;pointer-events:none}
 <button id="bScope">📈 Scope</button><button id="bNet">SPICE</button><button id="bClear">Clear</button>
 </div>
 <div id="drawer"><input id="search" placeholder="Search parts… (e.g. 555, LED, 10k)"><div id="cats"></div>
-<p style="font-size:14px;opacity:.8">Tap a part to drop it on the board. Drag parts to move. Tap a pin, then tap another pin to wire them. Drag empty space to pan, pinch to zoom.</p></div>
+<p style="font-size:14px;opacity:.8">Tap a part to drop it on the board. Drag parts to move. Tap a pin, then tap another pin to wire them. Tap a wire for colour/bend/route controls; double-tap a wire to add a bend, drag yellow dots to route it. Drag empty space to pan, pinch to zoom.</p></div>
 <div id="cv"><svg id="svg"><defs>
 <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
 <path d="M20 0H0V20" fill="none" stroke="#14365c" stroke-width="1"/></pattern>
@@ -62,6 +66,7 @@ const $=id=>document.getElementById(id);
 const svg=$("svg"),world=$("world"),gW=$("wires"),gP=$("parts"),gPin=$("pins");
 let view={x:60,y:60,k:1},mode="schematic",simOn=false,simRes=null;
 let parts=[],wires=[],nextId=1,sel=null,wireFrom=null;
+let selWire=null,selBend=-1,snapOn=true,lastWireTap=null;
 let SIM_DT=0,capState={},indState={};
 /* ---------- catalog ---------- */
 const E12=[1,1.2,1.5,1.8,2.2,2.7,3.3,3.9,4.7,5.6,6.8,8.2];
@@ -309,6 +314,57 @@ function bandColors(v){const cols=["#000","#795548","#e53935","#fb8c00","#fdd835
  let s=String(Math.round(v));if(v<10)s=String(v*10);
  const d1=+s[0]||0,d2=+s[1]||0,mult=Math.max(0,s.length-2);
  return[cols[d1],cols[d2],cols[Math.min(9,mult)],"#c9a227"]}
+function wirePoints(w,pa,pb){return[pa].concat(w.bends||[],[pb])}
+function wirePathD(w,pa,pb){
+ const pts=wirePoints(w,pa,pb);
+ if(w.route==="diag"||pts.length>2&&w.route==="diag")
+   return pts.map((q,i)=>(i?"L":"M")+q.x+" "+q.y).join(" ");
+ if(pts.length===2){const mx=(pa.x+pb.x)/2;
+   return "M"+pa.x+" "+pa.y+" L"+mx+" "+pa.y+" L"+mx+" "+pb.y+" L"+pb.x+" "+pb.y}
+ let d="M"+pts[0].x+" "+pts[0].y;
+ for(let i=1;i<pts.length;i++){d+=" L"+pts[i].x+" "+pts[i-1].y+" L"+pts[i].x+" "+pts[i].y}
+ return d;
+}
+function wireEnds(w){const a=partById(w.a.pid),b=partById(w.b.pid);if(!a||!b)return null;
+ return[pinPos(a,pinsFor(a).find(q=>q.name===w.a.pin)||{dx:0,dy:0}),
+        pinPos(b,pinsFor(b).find(q=>q.name===w.b.pin)||{dx:0,dy:0})]}
+function addBend(w,pt){w.bends=w.bends||[];
+ if(pt){const g=snapOn?10:1;pt={x:Math.round(pt.x/g)*g,y:Math.round(pt.y/g)*g}}
+ else{const e=wireEnds(w);if(!e)return;const pts=wirePoints(w,e[0],e[1]);
+   let bi=0,bl=-1;for(let i=1;i<pts.length;i++){const l=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);
+     if(l>bl){bl=l;bi=i}}
+   pt={x:Math.round((pts[bi-1].x+pts[bi].x)/2/10)*10,y:Math.round((pts[bi-1].y+pts[bi].y)/2/10)*10};
+   w.bends.splice(bi-1,0,pt);selBend=bi-1;return}
+ /* insert at nearest segment */
+ const e=wireEnds(w);if(!e){w.bends.push(pt);selBend=w.bends.length-1;return}
+ const pts=wirePoints(w,e[0],e[1]);let bi=1,bd=1e18;
+ for(let i=1;i<pts.length;i++){const mx=(pts[i-1].x+pts[i].x)/2,my=(pts[i-1].y+pts[i].y)/2;
+   const dd=Math.hypot(pt.x-mx,pt.y-my);if(dd<bd){bd=dd;bi=i}}
+ w.bends.splice(bi-1,0,pt);selBend=bi-1;
+}
+function showWirePanel(w){
+ const cols=["#e53935","#212121","#fdd835","#43a047","#1e88e5","#fb8c00","#ffffff","#8e24aa"];
+ showPanel("<h3>Wire</h3><div class='row'>"+
+  cols.map(c=>"<button class='swatch"+(w.color===c?" sel":"")+"' data-wcol='"+c+"' style='background:"+c+"' aria-label='wire colour'></button>").join("")+
+  "</div><div class='row' style='margin-top:8px'>"+
+  "<button id='wBend'>➕ Add bend</button>"+
+  "<button id='wDelBend'>➖ Delete bend</button>"+
+  "<button id='wRoute'>Route: "+(w.route==="diag"?"Diagonal":"Right-angle")+"</button>"+
+  "<button id='wSnap'>Snap: "+(snapOn?"On":"Off")+"</button>"+
+  "<button id='wDel' class='danger'>Delete wire</button>"+
+  "<button id='wClose'>Close</button></div>"+
+  "<p style='opacity:.85;font-size:14px'>Drag the yellow bend dots to route the wire. Double-tap a wire to add a bend there. Bends: "+(w.bends||[]).length+"</p>");
+ document.querySelectorAll("[data-wcol]").forEach(b=>b.onclick=()=>{w.color=b.dataset.wcol;refresh();showWirePanel(w)});
+ $("wBend").onclick=()=>{addBend(w);refresh();showWirePanel(w);hint("Bend added — drag the yellow dot.")};
+ $("wDelBend").onclick=()=>{if(w.bends&&w.bends.length){
+   w.bends.splice(selBend>=0&&selBend<w.bends.length?selBend:w.bends.length-1,1);selBend=-1;
+   refresh();showWirePanel(w)}else hint("No bends to delete.")};
+ $("wRoute").onclick=()=>{w.route=w.route==="diag"?"ortho":"diag";refresh();showWirePanel(w)};
+ $("wSnap").onclick=()=>{snapOn=!snapOn;showWirePanel(w);hint("Snap-to-grid "+(snapOn?"on":"off")+".")};
+ $("wDel").onclick=()=>{wires=wires.filter(q=>q.id!==w.id);selWire=null;selBend=-1;
+   $("panel").classList.remove("open");refresh();hint("Wire deleted.")};
+ $("wClose").onclick=()=>{$("panel").classList.remove("open")};
+}
 function render(){
  world.setAttribute("transform","translate("+view.x+","+view.y+") scale("+view.k+")");
  gW.innerHTML="";gP.innerHTML="";gPin.innerHTML="";
@@ -316,8 +372,11 @@ function render(){
    const a=partById(w.a.pid),b=partById(w.b.pid);if(!a||!b)return;
    const pa=pinPos(a,pinsFor(a).find(q=>q.name===w.a.pin)||{dx:0,dy:0});
    const pb=pinPos(b,pinsFor(b).find(q=>q.name===w.b.pin)||{dx:0,dy:0});
-   const mx=(pa.x+pb.x)/2;
-   const path=el("path",{d:"M"+pa.x+" "+pa.y+" L"+mx+" "+pa.y+" L"+mx+" "+pb.y+" L"+pb.x+" "+pb.y,
+   const d=wirePathD(w,pa,pb);
+   const hit=el("path",{d,fill:"none",stroke:"rgba(0,0,0,0)","stroke-width":26,"stroke-linejoin":"round"},gW);
+   hit.dataset.wire=w.id;
+   if(selWire===w.id)el("path",{d,fill:"none",stroke:"#ffd54f","stroke-width":9,"stroke-linejoin":"round",opacity:0.45},gW);
+   const path=el("path",{d,
      fill:"none",stroke:w.color,"stroke-width":4,"stroke-linejoin":"round",opacity:0.95},gW);
    path.dataset.wire=w.id;
    if(simOn&&simRes){const cur=Math.abs(simRes.wireCur[w.id]||0);
@@ -336,6 +395,11 @@ function render(){
    if(simOn&&simRes&&simRes.pinV[p.id+":"+pin.name]!=null)
      txt(gPin,pos.x,pos.y-15,simRes.pinV[p.id+":"+pin.name].toFixed(1)+"V",11,"#ffee58");
  });});
+ wires.forEach(w=>{(w.bends||[]).forEach((bd,i)=>{
+   const c=el("circle",{cx:bd.x,cy:bd.y,r:selWire===w.id?13:8,
+     fill:selWire===w.id&&selBend===i?"#ffd54f":"#0d2138",
+     stroke:"#ffd54f","stroke-width":2.5,class:"bend"},gPin);
+   c.dataset.bend=w.id+":"+i;});});
  if(wireFrom){const p=partById(wireFrom.pid);
    if(p){const pos=pinPos(p,pinsFor(p).find(q=>q.name===wireFrom.pin));
      el("circle",{cx:pos.x,cy:pos.y,r:16,fill:"none",stroke:"#ffd54f","stroke-width":3},gPin);}}
@@ -606,7 +670,7 @@ $("bSim").onclick=()=>{simOn=!simOn;$("bSim").textContent=simOn?"⏸ Stop":"▶ 
  render()};
 $("bZoomIn").onclick=()=>{view.k=Math.min(3,view.k*1.25);render()};
 $("bZoomOut").onclick=()=>{view.k=Math.max(0.2,view.k/1.25);render()};
-$("bClear").onclick=()=>{if(confirm("Clear the whole board?")){parts=[];wires=[];sel=null;wireFrom=null;refresh();$("panel").classList.remove("open")}};
+$("bClear").onclick=()=>{if(confirm("Clear the whole board?")){parts=[];wires=[];sel=null;selWire=null;selBend=-1;wireFrom=null;refresh();$("panel").classList.remove("open")}};
 function showPanel(html){const p=$("panel");p.innerHTML=html;p.classList.add("open")}
 function parseVal(s){s=String(s).trim().toLowerCase().replace("ω","").replace("ohm","");
  const m=s.match(/^([\d.]+)\s*(meg|k|m|u|µ|n|p)?/);if(!m)return NaN;
@@ -679,7 +743,8 @@ $("bScope").onclick=()=>{
 /* save / load / examples */
 function serialize(){return JSON.stringify({parts,wires,nextId})}
 function loadData(s){const d=JSON.parse(s);parts=d.parts||[];wires=d.wires||[];
- nextId=d.nextId||(Math.max(0,...parts.map(p=>p.id))+1);sel=null;wireFrom=null;refresh()}
+ nextId=d.nextId||(Math.max(0,...parts.map(p=>p.id))+1);sel=null;selWire=null;selBend=-1;wireFrom=null;
+ wires.forEach(w=>{w.bends=w.bends||[];w.route=w.route||"ortho"});refresh()}
 $("bSave").onclick=()=>{const name=prompt("Name this circuit:","My circuit");if(!name)return;
  const all=JSON.parse(localStorage.getItem("circuitlab")||"{}");all[name]=serialize();
  localStorage.setItem("circuitlab",JSON.stringify(all));hint("Saved '"+name+"'.")};
@@ -696,7 +761,7 @@ $("bLoad").onclick=()=>{const all=JSON.parse(localStorage.getItem("circuitlab")|
    delete all[b.dataset.del];localStorage.setItem("circuitlab",JSON.stringify(all));$("bLoad").onclick()});};
 function findItem(label){for(const c of CAT)for(const i of c.items)if(i.label===label)return i;return null}
 function place(label,x,y,rot){const it=findItem(label);const p=addPart(it,x,y);if(rot)p.rot=rot;return p}
-function wire(a,pa,b,pb,color){wires.push({id:nextId++,a:{pid:a.id,pin:pa},b:{pid:b.id,pin:pb},color:color||"#e53935"})}
+function wire(a,pa,b,pb,color){wires.push({id:nextId++,a:{pid:a.id,pin:pa},b:{pid:b.id,pin:pb},color:color||"#e53935",bends:[],route:"ortho"})}
 const EXAMPLES={
  "LED + resistor (start here)":()=>{parts=[];wires=[];
    const bat=place("Battery 9V",140,240),r=place("Resistor 470Ω",340,150),
@@ -753,12 +818,26 @@ svg.addEventListener("pointerdown",e=>{
  if(pinEl){const pid=+pinEl.dataset.pid,pin=pinEl.dataset.pin;
    if(!wireFrom){wireFrom={pid,pin};hint("Wire started at "+pin+". Now tap the pin it should connect to.");}
    else if(wireFrom.pid===pid&&wireFrom.pin===pin){wireFrom=null;hint("Wire cancelled.");}
-   else{wires.push({id:nextId++,a:wireFrom,b:{pid,pin},color:$("wireColor").value});
+   else{wires.push({id:nextId++,a:wireFrom,b:{pid,pin},color:$("wireColor").value,bends:[],route:"ortho"});
      wireFrom=null;hint("Wired! Tap another pin to keep wiring, or ▶ Test.");}
    refresh();return}
- const partEl=e.target.closest("[data-part]");
+ const bendEl=e.target.closest("[data-bend]");
+ if(bendEl){const[wid,idx]=bendEl.dataset.bend.split(":").map(Number);
+   const wr=wires.find(q=>q.id===wid);
+   if(wr){selWire=wid;selBend=idx;sel=null;drag={type:"bend",w:wr,idx};render();showWirePanel(wr);}
+   return}
+ const wireEl=e.target.closest("[data-wire]");
  const w=toWorld(e);
- if(partEl){const p=partById(+partEl.dataset.part);sel=p.id;
+ if(wireEl&&!e.target.closest(".pin")){const wr=wires.find(q=>q.id==wireEl.dataset.wire);
+   if(wr){const now=Date.now();
+     if(lastWireTap&&lastWireTap.id===wr.id&&now-lastWireTap.t<400){
+       addBend(wr,w);lastWireTap=null;selWire=wr.id;sel=null;refresh();showWirePanel(wr);
+       hint("Bend added — drag the yellow dot to route the wire.");return}
+     lastWireTap={id:wr.id,t:now};selWire=wr.id;selBend=-1;sel=null;
+     drag={type:"pan",sx:e.clientX,sy:e.clientY,vx:view.x,vy:view.y};
+     render();showWirePanel(wr);return}}
+ const partEl=e.target.closest("[data-part]");
+ if(partEl){const p=partById(+partEl.dataset.part);sel=p.id;selWire=null;selBend=-1;
    drag={type:"part",p,dx:w.x-p.x,dy:w.y-p.y};render();}
  else{drag={type:"pan",sx:e.clientX,sy:e.clientY,vx:view.x,vy:view.y};}
 });
@@ -771,23 +850,24 @@ svg.addEventListener("pointermove",e=>{
    view.x=pinch.vx+((pts[0].x+pts[1].x)/2-pinch.cx);
    view.y=pinch.vy+((pts[0].y+pts[1].y)/2-pinch.cy);moved=true;render();return}
  if(!drag)return;
- if(drag.type==="part"){const w=toWorld(e);
+ if(drag.type==="bend"){const w=toWorld(e),g=snapOn?10:1;
+   drag.w.bends[drag.idx]={x:Math.round(w.x/g)*g,y:Math.round(w.y/g)*g};moved=true;render();}
+ else if(drag.type==="part"){const w=toWorld(e),g=snapOn?10:1;
    if(Math.abs(w.x-drag.dx-drag.p.x)+Math.abs(w.y-drag.dy-drag.p.y)>2)moved=true;
-   drag.p.x=Math.round((w.x-drag.dx)/10)*10;drag.p.y=Math.round((w.y-drag.dy)/10)*10;render();}
+   drag.p.x=Math.round((w.x-drag.dx)/g)*g;drag.p.y=Math.round((w.y-drag.dy)/g)*g;render();}
  else{view.x=drag.vx+(e.clientX-drag.sx);view.y=drag.vy+(e.clientY-drag.sy);
    if(Math.abs(e.clientX-drag.sx)+Math.abs(e.clientY-drag.sy)>4)moved=true;render();}
 });
 function endPointer(e){
  pointers.delete(e.pointerId);if(pointers.size<2)pinch=null;
  if(drag&&drag.type==="part"&&!moved){showPartPanel(drag.p)}
- else if(drag&&drag.type==="pan"&&!moved){sel=null;$("panel").classList.remove("open");render()}
- if(drag&&drag.type==="part"&&moved)refresh();
+ else if(drag&&drag.type==="pan"&&!moved&&!selWire){sel=null;$("panel").classList.remove("open");render()}
+ if(drag&&(drag.type==="part"||drag.type==="bend")&&moved)refresh();
  drag=null;
 }
 svg.addEventListener("pointerup",endPointer);
 svg.addEventListener("pointercancel",endPointer);
-svg.addEventListener("dblclick",e=>{const wEl=e.target.closest("[data-wire]");
- if(wEl){wires=wires.filter(w=>w.id!=wEl.dataset.wire);refresh();hint("Wire removed.")}});
+/* double-tap a wire adds a bend (handled in pointerdown); delete via wire panel */
 /* init */
 buildDrawer("");
 EXAMPLES["LED + resistor (start here)"]();sel=null;

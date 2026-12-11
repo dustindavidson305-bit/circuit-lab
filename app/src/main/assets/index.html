@@ -121,7 +121,7 @@ let inds=[];[1,2.2,4.7,10,22,47,100,220,470].forEach(u=>inds.push({label:"Induct
 [1,2.2,4.7,10,22,47,100].forEach(m=>inds.push({label:"Inductor "+m+"mH",type:"inductor",value:m*1e-3}));
 inds.push({label:"Inductor 1H",type:"inductor",value:1},{label:"Ferrite bead",type:"inductor",value:10e-6});
 cat("Inductors & coils",inds);
-cat("Diodes",["1N4001","1N4004","1N4007","1N5408","1N5817 Schottky","1N5819 Schottky","BAT85 Schottky","1N4148 signal","1N914 signal","UF4007 fast","BYV27","FR107"].map(n=>({label:"Diode "+n,type:n.includes("Schottky")?"schottky":"diode",value:n.includes("Schottky")?0.3:0.7}))
+cat("Diodes",["1N4001","1N4004","1N4007","1N5408","1N5817 Schottky","1N5819 Schottky","MBR1060 Schottky 10A","BAT85 Schottky","1N4148 signal","1N914 signal","UF4007 fast","BYV27","FR107"].map(n=>({label:"Diode "+n,type:n.includes("Schottky")?"schottky":"diode",value:n.includes("Schottky")?0.3:0.7}))
  .concat([3.3,3.9,4.7,5.1,5.6,6.2,6.8,7.5,9.1,12,15].map(v=>({label:"Zener diode "+v+"V",type:"zener",value:v}))));
 let leds=[];[["Red",2.0,"#e53935"],["Green",2.2,"#43a047"],["Yellow",2.1,"#fdd835"],["Orange",2.0,"#fb8c00"],["Blue",3.2,"#1e88e5"],["White",3.2,"#ffffff"],["UV purple",3.4,"#8e24aa"],["Infrared",1.2,"#6d4c41"]].forEach(c=>{
  leds.push({label:"LED "+c[0]+" 5mm",type:"led",value:c[1],color:c[2]});
@@ -192,7 +192,8 @@ cat("Solar & charging",[
  {label:"MPPT charge controller 12/24V",type:"mppt",value:29.2,value2:10},
  {label:"MPPT charge controller 20A",type:"mppt",value:29.2,value2:20},
  {label:"PWM charge controller 12/24V",type:"mppt",sub:"pwm",value:29.2,value2:10},
- {label:"Boost charger module CC/CV adjustable",type:"boost",sub:"charger",value:29.2,value2:2.5}]);
+ {label:"Boost charger module CC/CV adjustable",type:"boost",sub:"charger",value:29.2,value2:2.5},
+ {label:"SEPIC controller UC3843 CC/CV adjustable",type:"sepic",sub:"charger",value:29.2,value2:2.5}]);
 cat("Inverters (DC to AC)",[
  {label:"IC EGS002 SPWM pure-sine inverter driver",type:"invdrv",sub:"spwm",value:60,value2:120},
  {label:"IC SG3525 push-pull inverter driver",type:"invdrv",sub:"pushpull",value:60,value2:120},
@@ -298,6 +299,7 @@ function pinInfo(p,pin){
   "PV+":"solar panel + in","PV−":"solar panel − in","BAT+":"battery + (through fuse)",
   "BAT−":"battery −","LOAD+":"load + out","LOAD−":"load − out",
   W:"wiper (moving contact — the adjustable output)","1":"lead 1","2":"lead 2",
+  GATE:"gate drive out to the MOSFET gate (PWM pulses, ~100kHz)",
   BUS:"DC bus the bridge switches (gate-drive supply)",PCT:"centre tap of primary (to battery + through fuse)",
   OUTA:"gate drive output A",OUTB:"gate drive output B",OUTC:"gate drive output C",OUTD:"gate drive output D",
   FB:"feedback sense (output voltage)",HIN:"high-side input",LIN:"low-side input",
@@ -338,6 +340,8 @@ function pinsFor(p){
   case "mosfet":return[{name:"G",dx:-45,dy:0},{name:"D",dx:30,dy:-40},{name:"S",dx:30,dy:40}];
   case "regulator":return[{name:"IN",dx:-45,dy:20},{name:"GND",dx:0,dy:45},{name:"OUT",dx:45,dy:20}];
   case "boost":return[{name:"IN",dx:-45,dy:20},{name:"GND",dx:0,dy:45},{name:"OUT",dx:45,dy:20}];
+  case "sepic":return[{name:"IN",dx:-60,dy:-30},{name:"GND",dx:-60,dy:30},
+   {name:"GATE",dx:60,dy:-30},{name:"FB",dx:60,dy:0},{name:"OUT",dx:60,dy:30}];
   case "invdrv":return p.sub==="pushpull"?
    dipPins(["BUS","OUTA","OUTB","GND","FB"]):
    dipPins(["BUS","OUTA","OUTB","GND","OUTD","OUTC"]);
@@ -378,7 +382,8 @@ function defaultRatings(p){
  else if(p.type==="cap")r={ratingW:1,ratingV:50,ratingA:2};
  else if(p.type==="fuse")r={ratingW:1,ratingV:250,ratingA:p.value||1};
  else if(p.type==="diode"||p.type==="schottky"||p.type==="zener")
-   r={ratingW:1,ratingV:L.includes("5408")?1000:400,ratingA:L.includes("5408")?3:1};
+   r={ratingW:L.includes("MBR")?10:1,ratingV:L.includes("MBR")?60:L.includes("5408")?1000:400,
+     ratingA:L.includes("MBR")?10:L.includes("5408")?3:1};
  else if(p.type==="transistor")r={ratingW:L.includes("TIP")||L.includes("MJE")?40:0.6,
    ratingV:40,ratingA:L.includes("TIP")?3:L.includes("BD")?1.5:0.8};
  else if(p.type==="mosfet")r={ratingW:L.includes("2N7000")||L.includes("BS170")?0.4:50,
@@ -401,6 +406,7 @@ function defaultRatings(p){
  else if(p.type==="motor"||p.type==="relay")r={ratingW:20,ratingV:36,ratingA:5};
  else if(p.type==="invdrv")r={ratingW:2,ratingV:p.sub==="modsine"?250:40,ratingA:2};
  else if(p.type==="boost")r={ratingW:300,ratingV:30,ratingA:p.value2||2};
+ else if(p.type==="sepic")r={ratingW:300,ratingV:40,ratingA:p.value2||2.5};
  else if(p.type==="transformer")r={ratingW:300,ratingV:250,ratingA:15};
  else if(p.type==="lamp"&&L.includes("120V"))r={ratingW:150,ratingV:200,ratingA:2};
  else if(p.type==="lamp"||p.type==="buzzer")r={ratingW:10,ratingV:24,ratingA:2};
@@ -527,11 +533,12 @@ function drawPart(g,p){
    txt(g,0,4,name,13,"#fff");
    if(t==="regulator")txt(g,0,20,p.value+"V out",11,ACC);
    if(t==="boost")txt(g,0,20,p.sub==="charger"?p.value+"V CC/CV":p.value+"V DC bus",11,ACC);
+   if(t==="sepic")txt(g,0,20,"SEPIC "+p.value+"V CC/CV",11,ACC);
    if(t==="invdrv")txt(g,0,20,p.sub==="spwm"?"pure sine":p.sub==="modsine"?"modified sine":"push-pull",11,ACC);
    pins.forEach(pin=>{line(g,pin.dx,pin.dy,pin.dx>0?w/2:-w/2,pin.dy);
      txt(g,pin.dx>0?w/2-4:-w/2+4,pin.dy+4,pinLabel(p,pin),10,"#81d4fa",pin.dx>0?"end":"start");});
  }
- const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal|Solar panel|Buck converter|Boost converter module|Boost charger module) /,"");
+ const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal|Solar panel|Buck converter|Boost converter module|Boost charger module|SEPIC controller) /,"");
  txt(g,0,(t==="battery"||t==="ground"||t==="solar")?62:t==="mppt"?76:52,lbl,12,"#b3e5fc");
  if(p.failed){el("rect",{x:-46,y:-40,width:92,height:80,rx:10,fill:"rgba(0,0,0,0.55)"},g);
    line(g,-34,-30,34,30,"#ff1744",5);line(g,34,-30,-34,30,"#ff1744",5);
@@ -820,6 +827,32 @@ function simulate(){
      R(N("IN"),N("GND"),p._iin>0.001?Math.max(0.05,vin/p._iin):5000,p.id);
      ISRC(N("GND"),N("OUT"),ichg,p.id);
      R(N("OUT"),N("GND"),1000,p.id);}
+   else if(t==="sepic"){
+     /* SEPIC CC/CV charger (averaged model of the discrete L1/coupling-cap/L2/
+        MOSFET/diode stage): steps UP or DOWN, duty = Vout/(Vin+Vout),
+        switch+diode stress = Vin+Vout. ~88% efficient, constant current at
+        the set limit until output reaches the set voltage, then tapers.
+        GATE is held low in this DC snapshot so the discrete MOSFET stays off
+        and does not short the supply; in real life it pulses at ~100kHz. */
+     const vin=(prevV[N("IN")]||0)-(prevV[N("GND")]||0);
+     const voutPrev=(prevV[N("OUT")]||0)-(prevV[N("GND")]||0);
+     const setV=Math.abs(p.value||29.2),ilim=Math.abs(p.value2||2.5);
+     let target=0;
+     if(vin>3)
+       target=ilim*Math.max(0,Math.min(1,(setV+0.3-voutPrev)/0.6));
+     p._ichg=p._ichg==null?target:p._ichg+(target-p._ichg)*0.5;
+     const ichg=p._ichg;
+     p._chargeA=ichg;p._iout=ichg;
+     p._duty=vin>0?setV/(vin+setV):0;
+     p._stressV=vin>0?vin+setV:0;
+     p._poutW=setV*ichg;
+     p._iin=vin>3?p._poutW/(0.88*vin):0;
+     p._pinW=vin*p._iin;
+     R(N("IN"),N("GND"),p._iin>0.001?Math.max(0.05,vin/p._iin):5000,p.id);
+     ISRC(N("GND"),N("OUT"),ichg,p.id);
+     R(N("OUT"),N("GND"),1000,p.id);
+     R(N("GATE"),N("GND"),100000,p.id);
+     R(N("FB"),N("GND"),100000,p.id);}
    else if(t==="boost"){const vin=(prevV[N("IN")]||0)-(prevV[N("GND")]||0);
      const iout=Math.abs(p._iout||0.1);
      const iin=vin>3?Math.abs(p.value)*iout/(0.85*vin):0;
@@ -1014,6 +1047,11 @@ function evaluateFailures(res){
     if(vin<-1)fail(p,"Boost "+(p.sub==="charger"?"charger":"converter")+" failed: input wired backwards ("+Math.abs(vin).toFixed(1)+"V reverse on IN). Fix: replace it and swap IN/GND — supply + to IN through a fuse, supply − to GND.");
     else if(vin>p.ratingV)fail(p,"Boost converter failed: input "+vin.toFixed(1)+"V, max "+p.ratingV+"V. Fix: replace it and lower the input voltage.");
     else if(iout>p.ratingA)fail(p,"Boost converter overheated/shut down: output "+iout.toFixed(2)+"A, max "+p.ratingA+"A. Fix: replace it, lighten the AC load, or use a bigger boost stage.");}
+  else if(t==="sepic"){const vin=V(p.id,"IN")-V(p.id,"GND");
+    const iout=Math.abs(p._chargeA||0);
+    if(vin<-1)fail(p,"SEPIC charger failed: input wired backwards ("+Math.abs(vin).toFixed(1)+"V reverse on IN). Fix: replace it and swap IN/GND — supply + to IN through a fuse, supply − to GND.");
+    else if(vin>p.ratingV)fail(p,"SEPIC controller failed: input "+vin.toFixed(1)+"V, max "+p.ratingV+"V. Fix: replace it and lower the input voltage. (Switch/diode stress is Vin+Vout, so use 60V+ MOSFET and diode.)");
+    else if(iout>p.ratingA)fail(p,"SEPIC charger overheated/shut down: output "+iout.toFixed(2)+"A, max "+p.ratingA+"A. Fix: replace it, lower the charge current, or use a bigger SEPIC stage (heavier inductors/MOSFET/diode).");}
   else if(["ic555","logic","mcu","opamp","ic"].includes(t)){
     const vccPin=t==="opamp"?"+V":"VCC",gndPin=t==="opamp"?"V−":"GND";
     const v=V(p.id,vccPin)-V(p.id,gndPin);
@@ -1130,6 +1168,27 @@ function diagnose(){
      }
      else if(vin>0.5)T("","<b>Boost charger isn't charging</b> ("+vin.toFixed(1)+"V in, set "+setV+"V / "+ilim+"A). Check OUT is wired to battery + through a fuse, GND is common with battery −, and input is below the setpoint but above about 5V.");
    }
+   if(p.type==="sepic"){
+     const vin=(simRes.pinV[p.id+":IN"]||0)-(simRes.pinV[p.id+":GND"]||0);
+     const vout=(simRes.pinV[p.id+":OUT"]||0)-(simRes.pinV[p.id+":GND"]||0);
+     const setV=Math.abs(p.value||29.2),ilim=Math.abs(p.value2||2.5);
+     const ichg=Math.abs(p._chargeA||0),iin=Math.abs(p._iin||0);
+     const duty=p._duty!=null?p._duty:(vin>0?setV/(vin+setV):0);
+     const stress=p._stressV!=null?p._stressV:(vin>0?vin+setV:0);
+     const psu=parts.find(q=>q.type==="battery"&&q.sub==="psu");
+     const bat=parts.find(q=>q.type==="battery"&&q.sub==="lifepo4");
+     const ah=bat?(bat.value2||10):10;
+     if(setV>29.6&&bat)T("bad","<b>Charge voltage set too high:</b> "+setV+"V into a 25.6V LiFePO4 (8S) pack. Max is 29.2V (3.65V/cell) — above that you overcharge and damage cells, BMS or not. Fix: set the SEPIC charger to 29.2V.");
+     if(vin<-0.5)T("bad","<b>SEPIC charger input is wired backwards.</b> Fix: supply + to IN through a fuse, supply − to GND. Reverse polarity kills the MOSFET and controller.");
+     else if(ichg>0.05){
+       const maxA=psu?(psu.value*psu.value2*0.88/setV):0;
+       T("good","<b>🔋 SEPIC charging:</b> "+vin.toFixed(1)+"V in at "+iin.toFixed(2)+"A ("+Math.round(vin*iin)+"W in) → CC/CV out set "+setV+"V, charging at "+ichg.toFixed(2)+"A ("+Math.round(setV*ichg)+"W out, ~88% efficient). Battery terminals sit at "+vout.toFixed(1)+"V now and rise toward "+setV+"V, then current tapers off (absorption). Full charge from empty ≈ "+(ah/Math.max(ichg,0.1)).toFixed(1)+" hours at this rate, plus taper time at the end.");
+       T("","<b>How a SEPIC works:</b> L1, the coupling capacitor, L2, the MOSFET and the diode are the power stage; the UC3843 pulses the MOSFET gate ~100,000 times a second. A SEPIC steps voltage <b>up OR down</b>, so it keeps charging even if the supply sags below battery voltage — a plain boost charger can't step down. Duty cycle here ≈ <b>"+Math.round(duty*100)+"%</b> (Vout ÷ (Vin+Vout) = "+setV+" ÷ ("+vin.toFixed(1)+"+"+setV+")). The MOSFET and diode see <b>Vin+Vout ≈ "+stress.toFixed(0)+"V</b> of stress when off, so use 60V+ parts (this build: IRF640 + MBR1060). The DC sim shows the averaged result; in real life the switch node is banging up and down at ~100kHz.");
+       if(psu)T("","<b>Why not 100A?</b> Same wall as the boost build: your supply is "+psu.value+"V × "+psu.value2+"A = "+Math.round(psu.value*psu.value2)+"W max. Charging at 100A × "+setV+"V would need "+Math.round(100*setV).toLocaleString()+"W — about "+Math.round(100*setV/(psu.value*psu.value2))+"× more power than the supply has. Watts out can never beat watts in, whatever the topology. After SEPIC losses the real max is about <b>"+maxA.toFixed(1)+"A</b>, and 100A into a "+ah+"Ah battery is "+(100/ah).toFixed(0)+"C, which would destroy it anyway. "+ichg.toFixed(1)+"A is about "+(ichg/ah).toFixed(2)+"C — safe and sensible.");
+       if(psu&&iin>psu.value2)T("bad","<b>Supply overloaded:</b> charger wants "+iin.toFixed(1)+"A ("+Math.round(vin*iin)+"W) from a "+psu.value2+"A ("+Math.round(psu.value*psu.value2)+"W) supply. It will shut down or blow the input fuse. Fix: lower the charge current limit to about "+maxA.toFixed(1)+"A or less.");
+     }
+     else if(vin>0.5)T("","<b>SEPIC charger isn't charging</b> ("+vin.toFixed(1)+"V in, set "+setV+"V / "+ilim+"A). Check OUT is wired to battery + through a fuse, GND is common with battery −, FB senses battery +, and input is above about 5V.");
+   }
    else if(p.type==="boost"){
      const vin=(simRes.pinV[p.id+":IN"]||0)-(simRes.pinV[p.id+":GND"]||0);
      const vout=(simRes.pinV[p.id+":OUT"]||0)-(simRes.pinV[p.id+":GND"]||0);
@@ -1178,6 +1237,7 @@ function spiceNetlist(){
   else if(t==="regulator")lines.push(nm("V")+" "+N("OUT")+" "+N("GND")+" DC "+p.value+" ; "+p.label+" IN="+N("IN"));
   else if(t==="boost"&&p.sub==="charger")lines.push(nm("I")+" "+N("GND")+" "+N("OUT")+" DC "+(p.value2||2.5)+" ; boost CC/CV charger set "+p.value+"V limit "+(p.value2||2.5)+"A IN="+N("IN"));
   else if(t==="boost")lines.push(nm("V")+" "+N("OUT")+" "+N("GND")+" DC "+p.value+" ; boost converter IN="+N("IN"));
+  else if(t==="sepic")lines.push(nm("I")+" "+N("GND")+" "+N("OUT")+" DC "+(p.value2||2.5)+" ; SEPIC CC/CV charger (UC3843, discrete L1/C/L2/MOSFET/diode) set "+p.value+"V limit "+(p.value2||2.5)+"A IN="+N("IN")+" GATE="+N("GATE")+" FB="+N("FB"));
   else if(t==="invdrv")lines.push("* "+p.label+" BUS="+N("BUS")+" GND="+N("GND")+" OUTA="+N("OUTA")+" OUTB="+N("OUTB")+(p.sub==="pushpull"?"":" OUTC="+N("OUTC")+" OUTD="+N("OUTD"))+" waveform="+(p.sub==="spwm"?"pure sine SPWM":p.sub==="modsine"?"modified sine 3-step":"push-pull square")+" "+(p.value||60)+"Hz");
   else if(t==="transformer")lines.push("* "+p.label+" ratio "+p.value+" pins: "+pinsFor(p).map(pin=>pin.name+"="+N(pin.name)).join(" "));
   else if(t==="diode"||t==="schottky"||t==="led"||t==="zener")
@@ -1263,12 +1323,12 @@ function parseVal(s){s=String(s).trim().toLowerCase().replace("ω","").replace("
  const m=s.match(/^([\d.]+)\s*(meg|k|m|u|µ|n|p)?/);if(!m)return NaN;
  const mult={meg:1e6,k:1e3,m:1e-3,u:1e-6,"µ":1e-6,n:1e-9,p:1e-12}[m[2]]||1;
  return parseFloat(m[1])*mult}
-function unitFor(p){if(p.type==="boost"&&p.sub==="charger")return "V (charge setpoint)";
+function unitFor(p){if((p.type==="boost"||p.type==="sepic")&&p.sub==="charger")return "V (charge setpoint)";
  return{resistor:"Ω",pot:"Ω",thermistor:"Ω",ldr:"Ω",cap:"F",ecap:"F",inductor:"H",
  battery:"V",acsource:"V",funcgen:"V",rail:"V",led:"V (forward)",diode:"V (forward)",fuse:"A",
  solar:"V (Voc)",mppt:"V (absorption)",regulator:"V (output)",
  invdrv:"Hz (AC output)",boost:"V (DC bus out)"}[p.type]||""}
-function unit2For(p){if(p.type==="boost"&&p.sub==="charger")return "A (charge current limit)";
+function unit2For(p){if((p.type==="boost"||p.type==="sepic")&&p.sub==="charger")return "A (charge current limit)";
  if(p.type==="battery"&&p.sub==="psu")return "A (max supply current)";
  if(p.type==="battery"&&p.sub==="lifepo4")return "Ah (capacity)";
  return{solar:"A (Isc)",mppt:"A (max charge)",regulator:"A (max out)",
@@ -1599,6 +1659,39 @@ const EXAMPLES={
    wire(bat,"+",sw,"1","#fdd835","load + (optional)",18);
    wire(sw,"2",lamp,"+","#fdd835","",18);
    wire(lamp,"−",bat,"−","#212121","load −",18);
+   wire(psu,"−",gnd,"GND","#212121","",14);},
+ "SEPIC charger: 19V to 25.6V battery":()=>{parts=[];wires=[];view={x:0,y:30,k:0.6};
+   const psu=place("DC laptop supply 19V 4.74A",130,360),
+     fin=place("Fuse 5A",300,230),
+     l1=place("Inductor 47µH",470,230),
+     q=place("MOSFET IRF640 N-ch",600,370),
+     cc=place("Film cap 22µF",770,230),
+     l2=place("Inductor 47µH",880,370,90),
+     d=place("Diode MBR1060 Schottky 10A",990,230),
+     cout=place("Electrolytic cap 470µF",1090,410,90),
+     fout=place("Fuse 5A",1190,230),
+     bat=place("Battery 25.6V LiFePO4 10Ah (BMS)",1370,350),
+     ctrl=place("SEPIC controller UC3843 CC/CV adjustable",600,580),
+     gnd=place("Ground (GND)",130,610);
+   cout.ratingV=50; /* output cap must be a 50V part on a 29.2V rail */
+   wire(psu,"+",fin,"1","#e53935","+19V in (90W max)",14);
+   wire(fin,"2",l1,"1","#e53935","L1 in",14);
+   wire(fin,"2",ctrl,"IN","#e53935","controller in",14);
+   wire(l1,"2",q,"D","#fb8c00","switch node",14);
+   wire(l1,"2",cc,"1","#fb8c00","",14);
+   wire(cc,"2",l2,"1","#fdd835","coupling cap → L2",14);
+   wire(cc,"2",d,"A","#fdd835","diode node",14);
+   wire(l2,"2",gnd,"GND","#212121","L2 to common −",14);
+   wire(q,"S",gnd,"GND","#212121","",14);
+   wire(ctrl,"GATE",q,"G","#43a047","gate drive ~100kHz",22);
+   wire(d,"K",fout,"1","#fb8c00","29.2V CC/CV 2.5A",14);
+   wire(ctrl,"OUT",fout,"1","#fb8c00","averaged output",14);
+   wire(fout,"2",bat,"+","#fb8c00","charge +",14);
+   wire(cout,"+",fout,"1","#fb8c00","output cap",18);
+   wire(cout,"−",bat,"−","#212121","",18);
+   wire(ctrl,"FB",bat,"+","#1e88e5","voltage feedback",22);
+   wire(psu,"−",ctrl,"GND","#212121","common −",14);
+   wire(ctrl,"GND",bat,"−","#212121","common −",14);
    wire(psu,"−",gnd,"GND","#212121","",14);},
  "RC charge (scope it)":()=>{parts=[];wires=[];
    const bat=place("Battery 5V",130,260),r=place("Resistor 10kΩ",340,150),

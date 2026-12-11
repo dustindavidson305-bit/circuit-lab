@@ -178,7 +178,9 @@ cat("Transformers",[
  {label:"Transformer centre-tap primary 12-0-12→120V",type:"transformer",sub:"ctpri",value:10},
  {label:"Transformer centre-tap primary 24-0-24→120V",type:"transformer",sub:"ctpri",value:5}]);
 cat("Power — batteries & supplies",[1.5,3,3.7,4.5,5,6,7.4,9,12,18,24].map(v=>({label:"Battery "+v+"V",type:"battery",value:v}))
- .concat([{label:"Battery 25.6V LiFePO4",type:"battery",value:25.6}])
+ .concat([{label:"Battery 25.6V LiFePO4",type:"battery",value:25.6},
+ {label:"Battery 25.6V LiFePO4 10Ah (BMS)",type:"battery",sub:"lifepo4",value:25.6,value2:10},
+ {label:"DC laptop supply 19V 4.74A",type:"battery",sub:"psu",value:19,value2:4.74}])
  .concat([3.3,5,9,12,15,24,24.6].map(v=>({label:"DC power supply "+v+"V",type:"battery",value:v})))
  .concat([{label:"AC source 12V",type:"acsource",value:12},{label:"AC source 230V mains",type:"acsource",value:230},
  {label:"Function generator",type:"funcgen",value:5},{label:"USB power 5V",type:"battery",value:5},
@@ -189,7 +191,8 @@ cat("Solar & charging",[
  {label:"Solar panel 200W (Voc 45V)",type:"solar",value:45,value2:6},
  {label:"MPPT charge controller 12/24V",type:"mppt",value:29.2,value2:10},
  {label:"MPPT charge controller 20A",type:"mppt",value:29.2,value2:20},
- {label:"PWM charge controller 12/24V",type:"mppt",sub:"pwm",value:29.2,value2:10}]);
+ {label:"PWM charge controller 12/24V",type:"mppt",sub:"pwm",value:29.2,value2:10},
+ {label:"Boost charger module CC/CV adjustable",type:"boost",sub:"charger",value:29.2,value2:2.5}]);
 cat("Inverters (DC to AC)",[
  {label:"IC EGS002 SPWM pure-sine inverter driver",type:"invdrv",sub:"spwm",value:60,value2:120},
  {label:"IC SG3525 push-pull inverter driver",type:"invdrv",sub:"pushpull",value:60,value2:120},
@@ -383,6 +386,10 @@ function defaultRatings(p){
      L.includes("IRF640")?200:L.includes("IRF9540")?100:
      L.includes("2N7000")||L.includes("BS170")?60:55,
    ratingA:L.includes("2N7000")||L.includes("BS170")?0.2:20};
+ else if(p.type==="battery"&&p.sub==="psu")
+   r={ratingW:(p.value||19)*(p.value2||4.74),ratingV:60,ratingA:p.value2||4.74};
+ else if(p.type==="battery"&&p.sub==="lifepo4")
+   r={ratingW:300,ratingV:32,ratingA:p.value2||10};
  else if(p.type==="battery"||p.type==="acsource"||p.type==="funcgen"||p.type==="rail")
    r={ratingW:100,ratingV:60,ratingA:20};
  else if(p.type==="solar")r={ratingW:300,ratingV:60,ratingA:p.value2||6};
@@ -519,12 +526,12 @@ function drawPart(g,p){
    const name=(p.label||"").replace(/^IC /,"").split(" ")[0];
    txt(g,0,4,name,13,"#fff");
    if(t==="regulator")txt(g,0,20,p.value+"V out",11,ACC);
-   if(t==="boost")txt(g,0,20,p.value+"V DC bus",11,ACC);
+   if(t==="boost")txt(g,0,20,p.sub==="charger"?p.value+"V CC/CV":p.value+"V DC bus",11,ACC);
    if(t==="invdrv")txt(g,0,20,p.sub==="spwm"?"pure sine":p.sub==="modsine"?"modified sine":"push-pull",11,ACC);
    pins.forEach(pin=>{line(g,pin.dx,pin.dy,pin.dx>0?w/2:-w/2,pin.dy);
      txt(g,pin.dx>0?w/2-4:-w/2+4,pin.dy+4,pinLabel(p,pin),10,"#81d4fa",pin.dx>0?"end":"start");});
  }
- const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal|Solar panel|Buck converter|Boost converter module) /,"");
+ const lbl=p.label.replace(/^(Resistor|Ceramic cap|Film cap|Electrolytic cap|Inductor|Diode|Zener diode|LED|Transistor|MOSFET|IC|Battery|Thermistor|Fuse|Crystal|Solar panel|Buck converter|Boost converter module|Boost charger module) /,"");
  txt(g,0,(t==="battery"||t==="ground"||t==="solar")?62:t==="mppt"?76:52,lbl,12,"#b3e5fc");
  if(p.failed){el("rect",{x:-46,y:-40,width:92,height:80,rx:10,fill:"rgba(0,0,0,0.55)"},g);
    line(g,-34,-30,34,30,"#ff1744",5);line(g,34,-30,-34,30,"#ff1744",5);
@@ -794,6 +801,25 @@ function simulate(){
      else{R(N("P1"),N("P2"),2000,p.id);
        elems.push({kind:"xfmr",p1:N("P1"),p2:N("P2"),s1:N("S1"),s2:N("S2"),
          ratio:p.value||1,pid:p.id,vi:vsrcs.length});vsrcs.push(1,1);}}
+   else if(t==="boost"&&p.sub==="charger"){
+     /* CC/CV boost charger: constant current at the set limit until output
+        reaches the set voltage, then current tapers (absorption). ~90% efficient,
+        so input current = setV*Icharge/(0.9*Vin) — power in must cover power out. */
+     const vin=(prevV[N("IN")]||0)-(prevV[N("GND")]||0);
+     const voutPrev=(prevV[N("OUT")]||0)-(prevV[N("GND")]||0);
+     const setV=Math.abs(p.value||29.2),ilim=Math.abs(p.value2||2.5);
+     let target=0;
+     if(vin>3&&vin<setV)
+       target=ilim*Math.max(0,Math.min(1,(setV+0.3-voutPrev)/0.6));
+     p._ichg=p._ichg==null?target:p._ichg+(target-p._ichg)*0.5;
+     const ichg=p._ichg;
+     p._chargeA=ichg;p._iout=ichg;
+     p._poutW=setV*ichg;
+     p._iin=vin>3?p._poutW/(0.9*vin):0;
+     p._pinW=vin*p._iin;
+     R(N("IN"),N("GND"),p._iin>0.001?Math.max(0.05,vin/p._iin):5000,p.id);
+     ISRC(N("GND"),N("OUT"),ichg,p.id);
+     R(N("OUT"),N("GND"),1000,p.id);}
    else if(t==="boost"){const vin=(prevV[N("IN")]||0)-(prevV[N("GND")]||0);
      const iout=Math.abs(p._iout||0.1);
      const iin=vin>3?Math.abs(p.value)*iout/(0.85*vin):0;
@@ -944,7 +970,13 @@ function evaluateFailures(res){
  const fail=(p,why)=>{if(!p.failed){p.failed=why;broke++}};
  parts.forEach(p=>{if(p.failed)return;normPart(p);
   const i=Math.abs(res.cur[p.id]||0),t=p.type;
-  if(t==="led"&&i>p.ratingA)fail(p,"LED burnt out: "+Math.round(i*1000)+"mA through it, max "+Math.round(p.ratingA*1000)+"mA. Fix: replace it and add a bigger series resistor (220Ω–1kΩ).");
+  const veSrc=(res.elems||[]).find(e=>e.pid===p.id&&e.kind==="v");
+  const signedI=veSrc?veSrc._i||0:0;
+  if(t==="battery"&&p.sub==="psu"&&signedI>p.ratingA*1.02)
+    fail(p,"Power supply overloaded/shut down: circuit is drawing "+signedI.toFixed(1)+"A ("+Math.round(signedI*(p.value||19))+"W) from a "+(p.value||19)+"V "+p.ratingA+"A supply ("+Math.round((p.value||19)*p.ratingA)+"W max). Watts out can never exceed watts in. Fix: replace/reset it and lower the charge current — max about "+(((p.value||19)*p.ratingA*0.9)/29.2).toFixed(1)+"A into a 29.2V battery after boost losses.");
+  else if(t==="battery"&&p.sub==="lifepo4"&&signedI<-(p.value2||10))
+    fail(p,"Battery BMS tripped / cells damaged: charging at "+Math.abs(signedI).toFixed(1)+"A into a "+(p.value2||10)+"Ah pack is over 1C ("+(p.value2||10)+"A). 100A would be 10C and would destroy it. Fix: replace/reset and charge at 0.25C–0.5C ("+((p.value2||10)*0.25).toFixed(1)+"–"+((p.value2||10)*0.5).toFixed(1)+"A).");
+  else if(t==="led"&&i>p.ratingA)fail(p,"LED burnt out: "+Math.round(i*1000)+"mA through it, max "+Math.round(p.ratingA*1000)+"mA. Fix: replace it and add a bigger series resistor (220Ω–1kΩ).");
   else if(t==="fuse"&&i>p.ratingA)fail(p,"Fuse blew: "+i.toFixed(2)+"A, rated "+p.ratingA+"A. Fix: find the short/overload first, then replace the fuse with the same rating.");
   else if((t==="resistor"||t==="pot")&&p.value>0&&i*i*p.value>p.ratingW)
     fail(p,"Resistor overheated/smoked: "+(i*i*p.value).toFixed(2)+"W dissipated, rated "+p.ratingW+"W. Fix: replace it, use higher resistance or a higher-wattage part.");
@@ -978,8 +1010,9 @@ function evaluateFailures(res){
     else if(bus<-1)fail(p,"Inverter driver failed: BUS wired backwards ("+Math.abs(bus).toFixed(1)+"V reverse). Fix: replace it and swap BUS/GND.");}
   else if(t==="boost"){const vin=V(p.id,"IN")-V(p.id,"GND");
     const ve=(res.elems||[]).find(e=>e.pid===p.id&&e.kind==="v");
-    const iout=Math.abs(ve?ve._i||0:0);
-    if(vin>p.ratingV)fail(p,"Boost converter failed: input "+vin.toFixed(1)+"V, max "+p.ratingV+"V. Fix: replace it and lower the input voltage.");
+    const iout=p.sub==="charger"?Math.abs(p._chargeA||0):Math.abs(ve?ve._i||0:0);
+    if(vin<-1)fail(p,"Boost "+(p.sub==="charger"?"charger":"converter")+" failed: input wired backwards ("+Math.abs(vin).toFixed(1)+"V reverse on IN). Fix: replace it and swap IN/GND — supply + to IN through a fuse, supply − to GND.");
+    else if(vin>p.ratingV)fail(p,"Boost converter failed: input "+vin.toFixed(1)+"V, max "+p.ratingV+"V. Fix: replace it and lower the input voltage.");
     else if(iout>p.ratingA)fail(p,"Boost converter overheated/shut down: output "+iout.toFixed(2)+"A, max "+p.ratingA+"A. Fix: replace it, lighten the AC load, or use a bigger boost stage.");}
   else if(["ic555","logic","mcu","opamp","ic"].includes(t)){
     const vccPin=t==="opamp"?"+V":"VCC",gndPin=t==="opamp"?"V−":"GND";
@@ -1029,7 +1062,7 @@ function diagnose(){
     const hasInv=parts.some(p=>p.type==="invdrv");
     if(i>40||(i>20&&!hasInv))T("bad","<b>BATTERY SHORT / massive overload:</b> "+s.label+" is delivering "+i.toFixed(1)+"A. In real life wires melt and batteries vent. Fix: disconnect, find the short, add a fuse.");
     else if(i>20&&hasInv)T("","<b>Heavy inverter load:</b> "+s.label+" is delivering "+i.toFixed(1)+"A. That can be normal for a big AC load, but check fuse and wire gauge (thick, short cables) and battery capacity.");
-    else if(i>2&&!hasInv)T("bad","<b>Short circuit!</b> "+s.label+" is pushing "+i.toFixed(1)+"A — + and − are joined with almost no resistance. Fix: check for a wire straight across the supply and add a load/resistor in series.");});
+    else if(i>2&&!hasInv&&!(s.sub==="psu"&&i<=(s.value2||4.74)*1.02))T("bad","<b>Short circuit!</b> "+s.label+" is pushing "+i.toFixed(1)+"A — + and − are joined with almost no resistance. Fix: check for a wire straight across the supply and add a load/resistor in series.");});
   parts.forEach(p=>{
    const i=Math.abs(simRes.cur[p.id]||0);
    if(p.type==="led"){
@@ -1078,7 +1111,26 @@ function diagnose(){
      else if(chg>0.05)T("good","<b>☀ Charging:</b> panel "+vpv.toFixed(1)+"V → controller → battery "+vbat.toFixed(1)+"V at about "+chg.toFixed(1)+"A (absorption set "+(p.value||29.2)+"V). Fuse between controller and battery, common negative, load on LOAD terminals.");
      else if(vpv>1)T("","<b>Charge controller isn't charging.</b> Check battery is wired to BAT terminals (through a fuse) and panel voltage is above battery voltage.");
    }
-   if(p.type==="boost"){
+   if(p.type==="boost"&&p.sub==="charger"){
+     const vin=(simRes.pinV[p.id+":IN"]||0)-(simRes.pinV[p.id+":GND"]||0);
+     const vout=(simRes.pinV[p.id+":OUT"]||0)-(simRes.pinV[p.id+":GND"]||0);
+     const setV=Math.abs(p.value||29.2),ilim=Math.abs(p.value2||2.5);
+     const ichg=Math.abs(p._chargeA||0),iin=Math.abs(p._iin||0);
+     const psu=parts.find(q=>q.type==="battery"&&q.sub==="psu");
+     const bat=parts.find(q=>q.type==="battery"&&q.sub==="lifepo4");
+     const ah=bat?(bat.value2||10):10;
+     if(vin<-0.5)T("bad","<b>Boost charger input is wired backwards.</b> Fix: supply + to IN through a fuse, supply − to GND. Reverse polarity kills converter modules.");
+     else if(vin>setV&&vin>3)T("bad","<b>Input voltage is higher than the charge setpoint</b> ("+vin.toFixed(1)+"V in, set "+setV+"V). A boost charger only steps UP. Fix: use a buck charger / MPPT controller for a higher-voltage source, or raise the setpoint if the battery allows it.");
+     else if(ichg>0.05){
+       const maxA=psu?(psu.value*psu.value2*0.9/setV):0;
+       T("good","<b>🔋 Boost charging:</b> "+vin.toFixed(1)+"V in at "+iin.toFixed(2)+"A ("+Math.round(vin*iin)+"W in) → CC/CV out set "+setV+"V, charging at "+ichg.toFixed(2)+"A ("+Math.round(setV*ichg)+"W out, ~90% efficient). Battery terminals sit at "+vout.toFixed(1)+"V now and rise toward "+setV+"V, then current tapers off (absorption). Full charge from empty ≈ "+(ah/Math.max(ichg,0.1)).toFixed(1)+" hours at this rate, plus taper time at the end.");
+       if(psu)T("","<b>Why not 100A?</b> Your supply is "+psu.value+"V × "+psu.value2+"A = "+Math.round(psu.value*psu.value2)+"W max. Charging at 100A × "+setV+"V would need "+Math.round(100*setV).toLocaleString()+"W — about "+Math.round(100*setV/(psu.value*psu.value2))+"× more power than the supply has. Watts out can never beat watts in. After boost losses the real max is about <b>"+maxA.toFixed(1)+"A</b>, and 100A into a "+ah+"Ah battery is "+(100/ah).toFixed(0)+"C, which would destroy it anyway. "+ichg.toFixed(1)+"A is about "+(ichg/ah).toFixed(2)+"C — safe and sensible.");
+       if(setV>29.6&&bat)T("bad","<b>Charge voltage set too high:</b> "+setV+"V into a 25.6V LiFePO4 (8S) pack. Max is 29.2V (3.65V/cell) — above that you overcharge and damage cells, BMS or not. Fix: set the boost charger to 29.2V.");
+       if(psu&&iin>psu.value2)T("bad","<b>Supply overloaded:</b> charger wants "+iin.toFixed(1)+"A ("+Math.round(vin*iin)+"W) from a "+psu.value2+"A ("+Math.round(psu.value*psu.value2)+"W) supply. It will shut down or blow the input fuse. Fix: lower the charge current limit to about "+maxA.toFixed(1)+"A or less.");
+     }
+     else if(vin>0.5)T("","<b>Boost charger isn't charging</b> ("+vin.toFixed(1)+"V in, set "+setV+"V / "+ilim+"A). Check OUT is wired to battery + through a fuse, GND is common with battery −, and input is below the setpoint but above about 5V.");
+   }
+   else if(p.type==="boost"){
      const vin=(simRes.pinV[p.id+":IN"]||0)-(simRes.pinV[p.id+":GND"]||0);
      const vout=(simRes.pinV[p.id+":OUT"]||0)-(simRes.pinV[p.id+":GND"]||0);
      if(vin>3)T("good","<b>Boost stage: "+vin.toFixed(1)+"V DC in → "+vout.toFixed(0)+"V DC bus out.</b> The bridge then chops this high-voltage bus into AC. Input current is much higher than output current — thick battery cables and a fuse are essential.");
@@ -1124,6 +1176,7 @@ function spiceNetlist(){
   else if(t==="solar")lines.push(nm("I")+" "+N("−")+" "+N("+")+" DC "+(p.value2||5)+" ; solar panel Voc "+p.value+"V Isc "+(p.value2||5)+"A");
   else if(t==="mppt")lines.push("* "+p.label+" PV+="+N("PV+")+" PV-="+N("PV−")+" BAT+="+N("BAT+")+" BAT-="+N("BAT−")+" LOAD+="+N("LOAD+")+" LOAD-="+N("LOAD−")+" absorption "+p.value+"V max "+(p.value2||10)+"A");
   else if(t==="regulator")lines.push(nm("V")+" "+N("OUT")+" "+N("GND")+" DC "+p.value+" ; "+p.label+" IN="+N("IN"));
+  else if(t==="boost"&&p.sub==="charger")lines.push(nm("I")+" "+N("GND")+" "+N("OUT")+" DC "+(p.value2||2.5)+" ; boost CC/CV charger set "+p.value+"V limit "+(p.value2||2.5)+"A IN="+N("IN"));
   else if(t==="boost")lines.push(nm("V")+" "+N("OUT")+" "+N("GND")+" DC "+p.value+" ; boost converter IN="+N("IN"));
   else if(t==="invdrv")lines.push("* "+p.label+" BUS="+N("BUS")+" GND="+N("GND")+" OUTA="+N("OUTA")+" OUTB="+N("OUTB")+(p.sub==="pushpull"?"":" OUTC="+N("OUTC")+" OUTD="+N("OUTD"))+" waveform="+(p.sub==="spwm"?"pure sine SPWM":p.sub==="modsine"?"modified sine 3-step":"push-pull square")+" "+(p.value||60)+"Hz");
   else if(t==="transformer")lines.push("* "+p.label+" ratio "+p.value+" pins: "+pinsFor(p).map(pin=>pin.name+"="+N(pin.name)).join(" "));
@@ -1210,11 +1263,15 @@ function parseVal(s){s=String(s).trim().toLowerCase().replace("ω","").replace("
  const m=s.match(/^([\d.]+)\s*(meg|k|m|u|µ|n|p)?/);if(!m)return NaN;
  const mult={meg:1e6,k:1e3,m:1e-3,u:1e-6,"µ":1e-6,n:1e-9,p:1e-12}[m[2]]||1;
  return parseFloat(m[1])*mult}
-function unitFor(p){return{resistor:"Ω",pot:"Ω",thermistor:"Ω",ldr:"Ω",cap:"F",ecap:"F",inductor:"H",
+function unitFor(p){if(p.type==="boost"&&p.sub==="charger")return "V (charge setpoint)";
+ return{resistor:"Ω",pot:"Ω",thermistor:"Ω",ldr:"Ω",cap:"F",ecap:"F",inductor:"H",
  battery:"V",acsource:"V",funcgen:"V",rail:"V",led:"V (forward)",diode:"V (forward)",fuse:"A",
  solar:"V (Voc)",mppt:"V (absorption)",regulator:"V (output)",
  invdrv:"Hz (AC output)",boost:"V (DC bus out)"}[p.type]||""}
-function unit2For(p){return{solar:"A (Isc)",mppt:"A (max charge)",regulator:"A (max out)",
+function unit2For(p){if(p.type==="boost"&&p.sub==="charger")return "A (charge current limit)";
+ if(p.type==="battery"&&p.sub==="psu")return "A (max supply current)";
+ if(p.type==="battery"&&p.sub==="lifepo4")return "Ah (capacity)";
+ return{solar:"A (Isc)",mppt:"A (max charge)",regulator:"A (max out)",
  invdrv:"Vrms (target)",boost:"A (max out)"}[p.type]||""}
 function showPartPanel(p){
  normPart(p);
@@ -1525,6 +1582,24 @@ const EXAMPLES={
    wire(q2,"S",gnd,"GND","#212121","",18);wire(q4,"S",gnd,"GND","#212121","",18);
    wire(boost,"GND",gnd,"GND","#212121","",12);
    wire(drv,"GND",gnd,"GND","#212121","",20);wire(bat,"−",gnd,"GND","#212121","common −",10);},
+ "19V laptop supply charging 25.6V battery (boost)":()=>{parts=[];wires=[];view={x:10,y:40,k:0.78};
+   const psu=place("DC laptop supply 19V 4.74A",150,320),
+     fin=place("Fuse 5A",340,215),
+     chg=place("Boost charger module CC/CV adjustable",580,320),
+     fout=place("Fuse 5A",800,215),
+     bat=place("Battery 25.6V LiFePO4 10Ah (BMS)",1010,330),
+     sw=place("Switch SPST on/off",800,540),lamp=place("Lamp bulb 24V",1010,540),
+     gnd=place("Ground (GND)",150,580);
+   wire(psu,"+",fin,"1","#e53935","+19V in (90W max)",14);
+   wire(fin,"2",chg,"IN","#e53935","",14);
+   wire(psu,"−",chg,"GND","#212121","common −",14);
+   wire(chg,"OUT",fout,"1","#fb8c00","29.2V CC/CV 2.5A",14);
+   wire(fout,"2",bat,"+","#fb8c00","charge +",14);
+   wire(chg,"GND",bat,"−","#212121","common −",14);
+   wire(bat,"+",sw,"1","#fdd835","load + (optional)",18);
+   wire(sw,"2",lamp,"+","#fdd835","",18);
+   wire(lamp,"−",bat,"−","#212121","load −",18);
+   wire(psu,"−",gnd,"GND","#212121","",14);},
  "RC charge (scope it)":()=>{parts=[];wires=[];
    const bat=place("Battery 5V",130,260),r=place("Resistor 10kΩ",340,150),
      cap=place("Electrolytic cap 100µF",560,260),gnd=place("Ground (GND)",130,450);
